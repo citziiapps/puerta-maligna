@@ -1,0 +1,107 @@
+---
+import '@fontsource/pixelify-sans/500.css';
+import '@fontsource/pixelify-sans/700.css';
+import '@fontsource/atkinson-hyperlegible/400.css';
+import '@fontsource/atkinson-hyperlegible/700.css';
+import '../styles/global.css';
+
+// Trampas en el orden en que aparecen en el juego (el número es el nivel donde debutan)
+const trampas = [
+  { nivel: 1, nombre: 'El suelo cae', texto: 'Ese trozo de suelo es igual que los demás. Hasta que lo pisas.' },
+  { nivel: 4, nombre: 'Pinchos de la nada', texto: 'Ahí no había nada. Ahora hay pinchos.' },
+  { nivel: 4, nombre: 'La puerta tímida', texto: 'Llegas a la salida y se aparta.' },
+  { nivel: 8, nombre: 'Controles al revés', texto: 'Izquierda es derecha. Hasta que vuelve a ser izquierda.' },
+  { nivel: 10, nombre: 'El bloque invisible', texto: 'Saltas y te das con algo que no se ve.' },
+  { nivel: 12, nombre: 'Gravedad invertida', texto: 'Caes hacia arriba y corres por el techo.' },
+  { nivel: 14, nombre: 'Mando loco', texto: 'Los botones se cambian de lado a mitad de nivel.' },
+  { nivel: 16, nombre: 'La cinta', texto: 'Te empuja hacia atrás más rápido de lo que corres.' },
+  { nivel: 18, nombre: 'El muro', texto: 'No se salta. Hay que agitar el móvil para romperlo.' },
+];
+
+const capturas = [
+  { src: '/capturas/espejo.jpg', alt: 'Nivel con dos fosos de pinchos y la puerta al fondo' },
+  { src: '/capturas/al-reves.jpg', alt: 'Nivel con techo de roca y una fila larga de pinchos en el suelo' },
+  { src: '/capturas/montana-rusa.jpg', alt: 'Nivel con dos grupos de pinchos separados' },
+  { src: '/capturas/muro.jpg', alt: 'Un muro de piedra corta el nivel por la mitad' },
+];
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <meta name="theme-color" content="#2b2152" />
+    <title>Puerta Maligna: un plataformas donde el nivel miente</title>
+    <meta name="description" content="Puerta Maligna es un juego de plataformas en pixel art para móvil. El suelo cae, la puerta huye y los controles se invierten. Mueres, aprendes y lo vuelves a intentar." />
+  </head>
+  <body>
+    <header class="hero">
+      <canvas class="escena" id="escena" aria-hidden="true"></canvas>
+      <div class="hero-texto">
+        <img class="hero-icono" src="/icono.png" width="72" height="72" alt="" />
+        <h1>Puerta Maligna</h1>
+        <p class="lema">Un plataformas donde el nivel miente. El suelo cae, la puerta huye y los controles se invierten. Mueres, aprendes y lo vuelves a intentar.</p>
+        <p class="estado">Próximamente en iPhone y Android</p>
+      </div>
+      <p class="muertes" aria-live="off"><span aria-hidden="true">💀</span> <span id="contador">0</span><span class="sr"> muertes en la animación</span></p>
+    </header>
+
+    <main>
+      <section class="trampas" aria-labelledby="t-trampas">
+        <h2 id="t-trampas">Así te engaña</h2>
+        <p class="intro">Cada trampa aparece primero sola. Los niveles siguientes la repiten, la duplican y la combinan con otras.</p>
+        <ol class="mapa">
+          {trampas.map((t) => (
+            <li class="parada">
+              <span class="nodo" aria-label={`Nivel ${t.nivel}`}>{t.nivel}</span>
+              <div>
+                <h3>{t.nombre}</h3>
+                <p>{t.texto}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section class="controles" aria-labelledby="t-controles">
+        <div class="controles-in">
+          <h2 id="t-controles">Tres botones y un móvil que se agita</h2>
+          <ul class="botones">
+            <li><span class="boton" aria-hidden="true"><span class="flecha izq"></span></span>Izquierda</li>
+            <li><span class="boton" aria-hidden="true"><span class="flecha der"></span></span>Derecha</li>
+            <li><span class="boton grande" aria-hidden="true"><span class="flecha arr"></span></span>Saltar. Cuanto más lo mantienes, más alto.</li>
+            <li><span class="boton movil" aria-hidden="true"><span class="pantalla"></span></span>Agitar el móvil, para cuando un muro no te deja pasar.</li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="capturas" aria-labelledby="t-capturas">
+        <h2 id="t-capturas">Diecinueve niveles</h2>
+        <p class="intro">Tres estrellas en cada uno si lo pasas sin morir. Nadie lo consigue a la primera.</p>
+        <div class="carrete">
+          {capturas.map((c) => (
+            <figure class="telefono">
+              <img src={c.src} alt={c.alt} width="1312" height="603" loading="lazy" />
+            </figure>
+          ))}
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <img src="/icono.png" width="48" height="48" alt="" />
+      <div>
+        <p class="pie-nombre">Puerta Maligna</p>
+        <p>Próximamente en App Store y Google Play.</p>
+      </div>
+    </footer>
+
+    <script>
+      import { startScene } from '../scripts/escena';
+      const canvas = document.getElementById('escena') as HTMLCanvasElement;
+      startScene(canvas, document.getElementById('contador'));
+    </script>
+  </body>
+</html>

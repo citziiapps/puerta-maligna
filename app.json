@@ -36,7 +36,8 @@
           "backgroundColor": "#2b2152",
           "resizeMode": "contain"
         }
-      ]
+      ],
+      "./plugins/with-upload-key.js"
     ]
   }
 }
