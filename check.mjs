@@ -78,10 +78,9 @@ run(s, R, 3);
 assert.ok(s.x > 450 || s.won || s.deaths > 0, 'agitar debería romper el muro');
 assert.equal(s.breaks, 1, 'el muro se rompe una sola vez');
 
-// Desconfía: el suelo tiembla pero no cae; aparecen pinchos donde moriste
+// Desconfía: el nivel gira; aparecen pinchos donde moriste
 s = makeState(lvl('Desconfía'));
 run(s, R, 2.2);
-assert.ok(s.solids.every((b) => !b.falling), 'el temblor es falso');
 assert.equal(s.rot, 180, 'el nivel debería girar');
 s.lastDeathX = 200;
 s.fired[0] = false;

@@ -6,7 +6,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Accelerometer } from 'expo-sensors';
-import { H, Input, LEVELS, W, makeState, step } from './engine';
+import { H, Input, LEVELS, LIFT, W, makeState, step } from './engine';
 import { C, drawWorld } from './art';
 import { FONT, FONT_BOLD } from './ui';
 import { play } from './sfx';
@@ -101,8 +101,12 @@ export default function Game({ level, onExit, onComplete }: Props) {
     onComplete({ deaths: hud.deaths, time: hud.time });
   }, [hud, onComplete]);
 
-  // Sensores: inclinar mueve (en la trampa "tilt"), agitar rompe muros
+  // Sensores: inclinar mueve (en la trampa "tilt"), agitar rompe muros.
+  // Solo se encienden en los niveles que los usan (ahorra batería).
+  const L0 = LEVELS[level];
+  const needsSensors = L0.solids.some((b) => b.breakable) || L0.traps.some((t) => t.action === 'tilt');
   useEffect(() => {
+    if (!needsSensors) return;
     Accelerometer.setUpdateInterval(50);
     const sub = Accelerometer.addListener(({ x, y, z }) => {
       // en horizontal, el eje "y" del móvil es el izquierda/derecha de la pantalla
@@ -112,10 +116,10 @@ export default function Game({ level, onExit, onComplete }: Props) {
       input.set({ ...cur });
     });
     return () => sub.remove();
-  }, [input]);
+  }, [input, needsSensors]);
 
   // El mundo se escala para caber entero; el fondo (en App) cubre toda la pantalla
-  const lift = LEVELS[level].lift ?? 0;
+  const lift = LIFT;
   const ox = (width - W * k) / 2, oy = (height - H * k) / 2 - lift * k;
   const ext = Math.max(ox, oy + lift * k) / k + lift + 4; // los bloques del borde se alargan hasta el borde de la pantalla
   const picture = useDerivedValue(() => createPicture((c) => {

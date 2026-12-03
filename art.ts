@@ -1,7 +1,7 @@
 // Pixel art dibujado con Skia (worklets). Sin imágenes: sprites como texto y texturas por código.
 // Rejilla: 1 píxel del juego = P unidades del mundo (el mundo mide 800x400 -> 400x200 píxeles).
 import { Skia, createPicture, type SkCanvas, type SkPaint, type SkPicture } from '@shopify/react-native-skia';
-import { H, W, type State } from './engine';
+import { H, LEVELS, W, type State } from './engine';
 
 export const P = 2;
 
@@ -84,7 +84,10 @@ const snap = (v: number) => {
 };
 function px(c: SkCanvas, p: SkPaint, x: number, y: number, w: number, h: number, color: string, alpha = 1) {
   'worklet';
-  p.setColor(Skia.Color(color));
+  // Los colores se convierten una vez y se guardan (en el runtime donde se dibuja)
+  const g = globalThis as unknown as { __colors?: Record<string, ReturnType<typeof Skia.Color>> };
+  const cols = g.__colors ?? (g.__colors = {});
+  p.setColor(cols[color] ?? (cols[color] = Skia.Color(color)));
   p.setAlphaf(alpha);
   c.drawRect(Skia.XYWHRect(x, y, w, h), p);
 }
@@ -96,16 +99,45 @@ const hash = (a: number, b: number) => {
   return (h ^ (h >>> 16)) >>> 0;
 };
 
+// Va antes que todo lo que la usa: los worklets capturan las funciones al definirse (no hay hoisting)
+// Caché de dibujos estáticos (roca, tierra, pinchos quietos): se graban una vez como SkPicture
+// y se reutilizan cada frame en vez de redibujar cientos de rectángulos.
+// Vive en el runtime de UI (globalThis del worklet).
+// ponytail: se vacía entera al pasar de 200 entradas; una LRU si algún día hace falta
+// Lo que se mueve (suelo que cae, rocas, pinchos que se deslizan, personaje) se graba una vez
+// y luego se desplaza con translate, en vez de redibujarse.
+function cached(c: SkCanvas, key: string, record: (c: SkCanvas, p: SkPaint) => void) {
+  'worklet';
+  const g = globalThis as unknown as { __artCache?: Record<string, SkPicture>; __artCacheN?: number };
+  if (!g.__artCache || (g.__artCacheN ?? 0) > 200) { g.__artCache = {}; g.__artCacheN = 0; }
+  let pic = g.__artCache[key];
+  if (!pic) {
+    pic = createPicture((cc) => {
+      const pp = Skia.Paint();
+      pp.setAntiAlias(false);
+      record(cc, pp);
+    });
+    g.__artCache[key] = pic;
+    g.__artCacheN = (g.__artCacheN ?? 0) + 1;
+  }
+  c.drawPicture(pic);
+}
+
 // ponytail: nada de valores por defecto que usen constantes del módulo: el worklet no las captura
 export function drawHero(c: SkCanvas, p: SkPaint, x: number, y: number, f: HeroFrame, facing: number, grav: number, alpha: number, size?: number) {
   'worklet';
   const scale = size ?? P;
   const sx = Math.round(x / scale) * scale, sy = Math.round(y / scale) * scale;
-  for (const [rx, ry, w, ci] of HERO[f]) {
-    const fx = facing > 0 ? rx : 10 - rx - w;
-    const fy = grav > 0 ? ry : 13 - ry;
-    px(c, p, sx + fx * scale, sy + fy * scale, w * scale, scale, SPRITE_PALETTE[ci], alpha);
-  }
+  c.save();
+  c.translate(sx, sy);
+  cached(c, 'hero:' + f + facing + grav + alpha + scale, (cc, pp) => {
+    for (const [rx, ry, w, ci] of HERO[f]) {
+      const fx = facing > 0 ? rx : 10 - rx - w;
+      const fy = grav > 0 ? ry : 13 - ry;
+      px(cc, pp, fx * scale, fy * scale, w * scale, scale, SPRITE_PALETTE[ci], alpha);
+    }
+  });
+  c.restore();
 }
 
 export function heroFrame(s: State): HeroFrame {
@@ -178,29 +210,6 @@ function earth(c: SkCanvas, p: SkPaint, x0: number, y0: number, w: number, h: nu
   }
 }
 
-// Caché de dibujos estáticos (roca, tierra, pinchos quietos): se graban una vez como SkPicture
-// y se reutilizan cada frame en vez de redibujar cientos de rectángulos.
-// Vive en el runtime de UI (globalThis del worklet).
-// ponytail: se vacía entera al pasar de 200 entradas; una LRU si algún día hace falta
-type Draw = (c: SkCanvas, p: SkPaint, x: number, y: number, w: number, h: number) => void;
-function cached(c: SkCanvas, kind: string, draw: Draw, x: number, y: number, w: number, h: number) {
-  'worklet';
-  const g = globalThis as unknown as { __artCache?: Record<string, SkPicture>; __artCacheN?: number };
-  if (!g.__artCache || (g.__artCacheN ?? 0) > 200) { g.__artCache = {}; g.__artCacheN = 0; }
-  const key = kind + ':' + x + ':' + y + ':' + w + ':' + h;
-  let pic = g.__artCache[key];
-  if (!pic) {
-    pic = createPicture((cc) => {
-      const pp = Skia.Paint();
-      pp.setAntiAlias(false);
-      draw(cc, pp, x, y, w, h);
-    });
-    g.__artCache[key] = pic;
-    g.__artCacheN = (g.__artCacheN ?? 0) + 1;
-  }
-  c.drawPicture(pic);
-}
-
 function rock(c: SkCanvas, p: SkPaint, x0: number, y0: number, w: number, h: number) {
   'worklet';
   px(c, p, x0, y0, w, h, C.rock);
@@ -235,11 +244,6 @@ function spikes(c: SkCanvas, p: SkPaint, x0: number, y0: number, w: number, h: n
       px(c, p, mid, y, half, P, C.metalShade);
     }
   }
-}
-
-function spikesDown(c: SkCanvas, p: SkPaint, x0: number, y0: number, w: number, h: number) {
-  'worklet';
-  spikes(c, p, x0, y0, w, h, true);
 }
 
 function door(c: SkCanvas, p: SkPaint, x0: number, y0: number, w: number, h: number, frame: number) {
@@ -293,29 +297,35 @@ export function drawWorld(c: SkCanvas, s: State, ext: number, lift: number) {
   door(c, p, s.door.x, s.door.y, s.door.w, s.door.h, s.frame);
 
   for (const hz of s.hazards) {
+    const { w, h, down } = hz;
+    c.save();
+    c.translate(snap(hz.x), snap(hz.y)); // se graba en (0,0) y se coloca: vale igual quieto que en movimiento
     if (hz.block) { // techo aplastante: roca con pinchos abajo
-      rock(c, p, snap(hz.x), snap(hz.y), hz.w, hz.h - 12);
-      spikes(c, p, hz.x, snap(hz.y + hz.h - 12), hz.w, 12, true);
+      cached(c, 'crusher:' + w + ':' + h, (cc, pp) => { rock(cc, pp, 0, 0, w, h - 12); spikes(cc, pp, 0, h - 12, w, 12, true); });
     } else {
-      if (hz.toX === undefined) cached(c, hz.down ? 'spikesDown' : 'spikes', hz.down ? spikesDown : spikes, hz.x, snap(hz.y), hz.w, hz.h);
-      else spikes(c, p, hz.x, snap(hz.y), hz.w, hz.h, hz.down); // los que se deslizan cambian de x cada frame
-      if (hz.y + hz.h >= H) earth(c, p, hz.x, H, hz.w, ext); // los fosos con pinchos tienen fondo
+      cached(c, 'spikes:' + w + ':' + h + ':' + !!down, (cc, pp) => spikes(cc, pp, 0, 0, w, h, !!down));
     }
+    c.restore();
+    // los fosos con pinchos tienen fondo de tierra
+    if (!hz.block && hz.y + hz.h >= H) { const x = hz.x; cached(c, 'pit:' + x + ':' + w + ':' + ext, (cc, pp) => earth(cc, pp, x, H, w, ext)); }
   }
 
   // Todos los bloques se ven igual: nada delata cuál cae, cuál se rompe o cuál empuja
-  for (const b of s.solids) {
+  const defs = LEVELS[s.level].solids;
+  for (let i = 0; i < s.solids.length; i++) {
+    const b = s.solids[i];
     if (b.hidden) continue;
-    let x = snap(b.x + (b.shake ? Math.sin(s.frame * 1.7) * 3 : 0)), w = b.w;
-    if (!b.falling && x <= 0) { x -= ext; w += ext; }
-    if (!b.falling && b.x + b.w >= W) w += ext;
-    const vertical = b.h > b.w || b.y < 60 || b.id === 'top'; // muros y techos son de roca
-    const eh = b.h + (b.y + b.h >= H ? ext : 0);
-    if (b.falling || b.shake) { // en movimiento: se dibuja directamente
-      if (vertical) rock(c, p, x, snap(b.y), w, b.h);
-      else earth(c, p, x, snap(b.y), w, eh);
-    } else if (vertical) cached(c, 'rock', rock, x, snap(b.y), w, b.h);
-    else cached(c, 'earth', earth, x, snap(b.y), w, eh);
+    // Se graba en su posición original y, si cae, se desplaza: no se redibuja mientras cae
+    const y0 = defs[i].y, dy = snap(b.y - y0);
+    let x = snap(b.x), w = b.w;
+    if (x <= 0) { x -= ext; w += ext; }
+    if (b.x + b.w >= W) w += ext;
+    const vertical = b.h > b.w || y0 < 60 || b.id === 'top'; // muros y techos son de roca
+    const h = vertical ? b.h : b.h + (y0 + b.h >= H ? ext : 0);
+    c.save();
+    c.translate(0, dy);
+    cached(c, (vertical ? 'rock:' : 'earth:') + x + ':' + y0 + ':' + w + ':' + h, (cc, pp) => (vertical ? rock : earth)(cc, pp, x, y0, w, h));
+    c.restore();
     if (b.push) { // cinta: banda gris con marcas que se mueven en la dirección del empuje
       px(c, p, x, snap(b.y), w, P * 3, '#8a8796');
       px(c, p, x, snap(b.y) + P * 3, w, P, '#4b4858');

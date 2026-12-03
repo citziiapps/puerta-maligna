@@ -10,7 +10,7 @@ const COYOTE = 0.1, BUFFER = 0.12, DEATH_PAUSE = 0.7;
 
 type Rect = { x: number; y: number; w: number; h: number };
 // hidden: invisible hasta que lo tocas · push: cinta transportadora · breakable: se rompe agitando el móvil
-type Solid = Rect & { id: string; falling?: boolean; hidden?: boolean; push?: number; breakable?: boolean; shake?: number };
+type Solid = Rect & { id: string; falling?: boolean; hidden?: boolean; push?: number; breakable?: boolean };
 // vy: cae (techo aplastante) · block: se dibuja como bloque en vez de pinchos
 type Hazard = Rect & { vy?: number; block?: boolean; toX?: number; down?: boolean }; // toX: se desliza hasta esa x · down: cuelgan del techo
 // jumpFrom: se dispara al saltar con el centro del jugador pasada esa x
@@ -24,14 +24,14 @@ type Trap = { trigger: Trigger } & (
   | { action: 'swapButtons' }
   | { action: 'tilt'; secs: number }
   | { action: 'rotate'; deg: number }
-  | { action: 'shake'; target: string } // amenaza visual: no pasa nada
   | { action: 'notify'; text: string } // notificación falsa
   | { action: 'spikeAtLastDeath' } // el nivel recuerda dónde moriste
   | { action: 'moveSpikes'; index: number; dx: number } // los pinchos se apartan... hacia donde caes
 );
-// lift: cuánto se sube la vista del nivel (solo dibujo) para que el suelo no quede bajo los controles
-type Level = { name: string; spawn: [number, number]; door: Rect; solids: Solid[]; hazards?: Hazard[]; traps: Trap[]; lift?: number };
-const LIFT = 60;
+type Level = { name: string; door: Rect; solids: Solid[]; hazards?: Hazard[]; traps: Trap[] };
+// Cuánto se sube la vista (solo dibujo) para que el suelo no quede bajo los controles
+export const LIFT = 60;
+const SPAWN: [number, number] = [40, 300]; // todos los niveles empiezan igual
 
 const floor = (id: string, x: number, w: number, extra?: Partial<Solid>): Solid => ({ id, x, y: FLOOR, w, h: 60, ...extra });
 const ceiling: Solid = { id: 'top', x: 0, y: 0, w: W, h: 40 };
@@ -43,13 +43,13 @@ const pit = (x: number, w: number): Rect => ({ x, y: H - 15, w, h: 15 });
 
 export const LEVELS: Level[] = [
   {
-    name: 'Confía en el suelo', lift: LIFT, spawn: [40, 300], door: door(720),
+    name: 'Confía en el suelo', door: door(720),
     // El trozo que cae mide 100: con un salto normal desde el borde se cruza (salto máximo: 150)
     solids: [floor('a', 0, 400), floor('b', 400, 100), floor('c', 500, 300)],
     traps: [{ trigger: { x: 410 }, action: 'dropFloor', target: 'b' }],
   },
   {
-    name: 'Dos veces', lift: LIFT, spawn: [40, 300], door: door(720),
+    name: 'Dos veces', door: door(720),
     // Ya sabes que el suelo cae... ahora caen dos trozos
     solids: [floor('a', 0, 250), floor('b', 250, 80), floor('c', 330, 170), floor('d', 500, 80), floor('e', 580, 220)],
     traps: [
@@ -58,7 +58,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Tres veces', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Tres veces', door: door(740),
     // Tres trozos: uno cae bajo tus pies, otro antes de que llegues y el último justo al aterrizar
     solids: [floor('a', 0, 220), floor('b', 220, 80), floor('c', 300, 100), floor('d', 400, 80), floor('e', 480, 100), floor('f', 580, 70), floor('g', 650, 150)],
     traps: [
@@ -68,7 +68,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Puerta tímida', lift: LIFT, spawn: [40, 300], door: door(560),
+    name: 'Puerta tímida', door: door(560),
     solids: [floor('a', 0, 800)],
     traps: [
       { trigger: { x: 300 }, action: 'spawnSpikes', at: spikes(340, 40) },
@@ -76,7 +76,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Más pinchos', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Más pinchos', door: door(740),
     // Los pinchos salen de la nada, tres veces seguidas
     solids: [floor('a', 0, 800)],
     traps: [
@@ -86,7 +86,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Pinchos traviesos', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Pinchos traviesos', door: door(740),
     // Saltas los pinchos que ves... y salen otros donde ibas a caer. Mejor saltitos cortos.
     solids: [floor('a', 0, 800)],
     hazards: [spikes(300, 30), spikes(560, 30)],
@@ -96,7 +96,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Puerta muy tímida', lift: LIFT, spawn: [40, 300], door: door(380),
+    name: 'Puerta muy tímida', door: door(380),
     // La puerta huye dos veces, y la segunda deja pinchos en su sitio
     solids: [floor('a', 0, 800)],
     traps: [
@@ -106,7 +106,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Espejo', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Espejo', door: door(740),
     solids: [floor('a', 0, 300), floor('b', 380, 160), floor('c', 620, 180)],
     hazards: [pit(300, 80), pit(540, 80)],
     traps: [
@@ -115,7 +115,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Espejo roto', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Espejo roto', door: door(740),
     // Se invierten... y cuando ya te acostumbraste, vuelven a la normalidad
     solids: [floor('a', 0, 300), floor('b', 380, 180), floor('c', 640, 160)],
     hazards: [pit(300, 80), pit(560, 80)],
@@ -125,7 +125,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Mira arriba', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Mira arriba', door: door(740),
     // Bloque invisible sobre el foso: su base (276) queda a 36 de la cabeza, así que cualquier salto choca
     // y caes al foso. Su parte de arriba (262) se alcanza con un salto completo (sube 86, hacen falta 78).
     solids: [floor('a', 0, 520), floor('b', 600, 200), { id: 'h', x: 520, y: 262, w: 80, h: 14, hidden: true }],
@@ -133,7 +133,7 @@ export const LEVELS: Level[] = [
     traps: [{ trigger: { x: 280 }, action: 'spawnSpikes', at: { x: 330, y: -80, w: 70, h: 80, vy: 900, block: true } }],
   },
   {
-    name: 'Lluvia de rocas', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Lluvia de rocas', door: door(740),
     // Tres techos aplastantes: frena antes de cada uno
     solids: [floor('a', 0, 800)],
     traps: [
@@ -143,7 +143,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Al revés', lift: LIFT, spawn: [40, 300], door: door(764),
+    name: 'Al revés', door: door(764),
     // Techo más bajo (base en 120) para que con la vista subida no quede tapado por el marcador
     solids: [floor('a', 0, 800), lowCeiling()],
     hazards: [spikes(300, 220), { x: 420, y: 120, w: 30, h: 15, down: true }], // pinchos colgando del techo
@@ -153,7 +153,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Montaña rusa', lift: LIFT, spawn: [40, 300], door: door(764),
+    name: 'Montaña rusa', door: door(764),
     // La gravedad se invierte dos veces
     solids: [floor('a', 0, 800), lowCeiling()],
     // Entre las dos inversiones hay suelo de sobra: aterrizas y caminas antes de volver a subir
@@ -164,13 +164,13 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Mando loco', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Mando loco', door: door(740),
     solids: [floor('a', 0, 300), floor('b', 380, 180), floor('c', 640, 160)],
     hazards: [pit(300, 80), pit(560, 80)],
     traps: [{ trigger: { x: 150 }, action: 'swapButtons' }],
   },
   {
-    name: 'Mando más loco', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Mando más loco', door: door(740),
     // Los botones cambian de lado... y luego además se invierten
     solids: [floor('a', 0, 300), floor('b', 380, 180), floor('c', 640, 160)],
     hazards: [pit(300, 80), pit(560, 80)],
@@ -180,7 +180,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Cinta', lift: LIFT, spawn: [40, 300], door: door(760),
+    name: 'Cinta', door: door(760),
     // Los pinchos se ven desde el principio; al saltar cerca se deslizan hacia donde ibas a caer.
     // Solución: un saltito corto para que se aparten y luego otro saltito sobre ellos.
     solids: [floor('a', 0, 300), floor('b', 300, 220, { push: -300 }), floor('c', 520, 280)],
@@ -188,14 +188,14 @@ export const LEVELS: Level[] = [
     traps: [{ trigger: { jumpFrom: 530 }, action: 'moveSpikes', index: 0, dx: 110 }],
   },
   {
-    name: 'Cinta traicionera', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Cinta traicionera', door: door(740),
     // Esta cinta empuja hacia delante... directo al foso
     solids: [floor('a', 0, 200), floor('b', 200, 300, { push: 260 }), floor('c', 580, 220)],
     hazards: [pit(500, 80)],
     traps: [],
   },
   {
-    name: 'Muro', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Muro', door: door(740),
     solids: [floor('a', 0, 800), ceiling, { id: 'w', x: 400, y: 40, w: 30, h: 300, breakable: true }],
     traps: [
       { trigger: { x: 330 }, action: 'notify', text: '📳 Agita el móvil' },
@@ -203,7 +203,7 @@ export const LEVELS: Level[] = [
     ],
   },
   {
-    name: 'Desconfía', lift: LIFT, spawn: [40, 300], door: door(740),
+    name: 'Desconfía', door: door(740),
     solids: [floor('a', 0, 300), floor('b', 300, 100), floor('c', 400, 400)],
     traps: [
       { trigger: { x: 60 }, action: 'spikeAtLastDeath' },
@@ -220,7 +220,7 @@ export function makeState(level: number) {
   const L = LEVELS[level];
   return {
     level, deaths: 0, won: false,
-    x: L.spawn[0], y: L.spawn[1], vy: 0, grav: 1, gravT: 0, push: 0,
+    x: SPAWN[0], y: SPAWN[1], vy: 0, grav: 1, gravT: 0, push: 0,
     coyote: 0, buffer: 0, prevJump: false,
     invert: 0, tiltT: 0, swap: false, rot: 0, rotNow: 0, deadT: 0,
     door: { ...L.door },
@@ -272,7 +272,6 @@ export function step(s: State, inp: Input, dt: number) {
   s.rotNow += (s.rot - s.rotNow) * Math.min(1, dt * 4);
   s.squash *= Math.max(0, 1 - dt * 10);
   s.shakeT = Math.max(0, s.shakeT - dt);
-  for (const b of s.solids) if (b.shake) b.shake = Math.max(0, b.shake - dt);
   for (const p of s.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 900 * dt; p.life -= dt; }
   if (s.parts.length) s.parts = s.parts.filter((p) => p.life > 0);
   if (s.won) return;
@@ -365,7 +364,6 @@ export function step(s: State, inp: Input, dt: number) {
       case 'swapButtons': s.swap = true; break;
       case 'tilt': s.tiltT = t.secs; break;
       case 'rotate': s.rot = t.deg; break;
-      case 'shake': for (const b of s.solids) if (b.id === t.target) b.shake = 1.2; break;
       case 'notify': s.notify = t.text; s.notifyN++; break;
       case 'moveSpikes': { const h = s.hazards[t.index]; if (h) h.toX = h.x + t.dx; break; }
       case 'spikeAtLastDeath': if (s.lastDeathX >= 0) s.hazards.push(spikes(s.lastDeathX - 5, 30)); break;
@@ -390,4 +388,3 @@ export function step(s: State, inp: Input, dt: number) {
   }
 }
 
-export const PLAYER = { w: PW, h: PH };
