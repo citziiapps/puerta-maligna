@@ -1,17 +1,20 @@
 {
   "expo": {
-    "name": "level-devil",
+    "name": "Puerta Maligna",
     "slug": "level-devil",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "landscape",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.citziiapps.level-devil",
+      "appleTeamId": "2GW5ZKJG9J"
     },
     "android": {
+      "package": "com.citziiapps.puertamaligna",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#2b2152",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -20,6 +23,20 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "react-native-audio-api",
+      "./plugins/min-ios-target",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#2b2152",
+          "resizeMode": "contain"
+        }
+      ]
+    ]
   }
 }
