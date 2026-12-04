@@ -48,9 +48,15 @@
       "expo-secure-store"
     ],
     "extra": {
+      "eas": {
+        "projectId": "7b42c1ad-42a5-4570-9315-eeec3d276d16"
+      }
     },
     "runtimeVersion": {
       "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/7b42c1ad-42a5-4570-9315-eeec3d276d16"
     }
   }
 }
