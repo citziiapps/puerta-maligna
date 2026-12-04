@@ -170,7 +170,7 @@ export default function Game({ level, onExit, onComplete }: Props) {
 
       <View style={[styles.hud, { top: ins.top + 10, left: ins.left + PAD, right: ins.right + PAD }]}>
         <Pressable style={styles.pill} onPress={() => { play('click'); onExit(); }} hitSlop={10}>
-          <Text style={styles.pillText}>II</Text>
+          <Text style={styles.pillText}>←</Text>
         </Pressable>
         <View style={styles.pill}><Text style={styles.pillText}>{level + 1}. {L.name}</Text></View>
         <View style={{ flex: 1 }} />

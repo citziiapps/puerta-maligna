@@ -36,9 +36,10 @@ let x0 = s.x;
 run(s, R, 0.3);
 assert.ok(s.x < x0, 'derecha debería ir a la izquierda');
 
-// Techo aplastante: correr sin parar te mata
+// Techo aplastante: cae cuando ya estás debajo; si frenas ahí, te aplasta
 s = makeState(lvl('Mira arriba'));
-run(s, R, 1.6);
+run(s, R, 1.4);
+run(s, I(), 0.5);
 assert.ok(s.deaths >= 1 || s.deadT > 0, 'el techo debería aplastar');
 
 // Gravedad invertida: subes hasta el techo y cruzas los pinchos
@@ -129,8 +130,9 @@ const ACTIONS = [
 let seed = 1;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 LEVELS.forEach((L, i) => {
+  if (L.name === 'Desconfía') return; // ida y vuelta: el azar no la encuentra; tiene partida guionizada abajo
   let ok = false;
-  for (let n = 0; n < 4000 && !ok; n++) {
+  for (let n = 0; n < 20000 && !ok; n++) {
     const st = makeState(i);
     for (let t = 0; t < 14 && !st.won && st.deadT <= 0; ) {
       const a = I(ACTIONS[Math.floor(rnd() * ACTIONS.length)]);
@@ -143,6 +145,30 @@ LEVELS.forEach((L, i) => {
   }
   assert.ok(ok, `nivel ${i + 1} (${L.name}) no se pudo superar sin morir`);
 });
+
+// Desconfía: ida (saltando los pinchos de 560), la puerta huye a x 20, y vuelta saltando
+// los pinchos fijos, el suelo 'b' que cae y los pinchos que salen en 170
+{
+  const st = makeState(lvl('Desconfía'));
+  let back = false;
+  for (let f = 0; f < 1200 && st.deadT <= 0 && !st.won; f++) {
+    if (st.door.x < 100) back = true;
+    const x = st.x;
+    step(st, back
+      ? I({ left: true, jump: (x <= 605 && x > 540) || (x <= 420 && x > 330) || (x <= 240 && x > 150) })
+      : I({ right: true, jump: x + 20 >= 535 && x < 595 }), 1 / 60);
+  }
+  assert.ok(st.won && st.deaths === 0, 'Desconfía debería poder superarse sin morir');
+  // y volver andando sin saltar el suelo 'b' te mata
+  const st2 = makeState(lvl('Desconfía'));
+  back = false;
+  for (let f = 0; f < 1200 && st2.deadT <= 0 && !st2.won; f++) {
+    if (st2.door.x < 100) back = true;
+    const x = st2.x;
+    step(st2, back ? I({ left: true, jump: x <= 605 && x > 540 }) : I({ right: true, jump: x + 20 >= 535 && x < 595 }), 1 / 60);
+  }
+  assert.ok(st2.deadT > 0, 'el suelo que cae a la vuelta debería matar');
+}
 
 // Nivel 3: la inversión no se deshace sola; al morir se reinicia
 {

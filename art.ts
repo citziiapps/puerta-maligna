@@ -315,15 +315,15 @@ export function drawWorld(c: SkCanvas, s: State, ext: number, lift: number) {
   for (let i = 0; i < s.solids.length; i++) {
     const b = s.solids[i];
     if (b.hidden) continue;
-    // Se graba en su posición original y, si cae, se desplaza: no se redibuja mientras cae
-    const y0 = defs[i].y, dy = snap(b.y - y0);
-    let x = snap(b.x), w = b.w;
+    // Se graba en su posición original y, si cae o se desliza, se desplaza: no se redibuja
+    const y0 = defs[i].y, dy = snap(b.y - y0), dx = snap(b.x - defs[i].x);
+    let x = snap(defs[i].x), w = b.w;
     if (x <= 0) { x -= ext; w += ext; }
     if (b.x + b.w >= W) w += ext;
     const vertical = b.h > b.w || y0 < 60 || b.id === 'top'; // muros y techos son de roca
     const h = vertical ? b.h : b.h + (y0 + b.h >= H ? ext : 0);
     c.save();
-    c.translate(0, dy);
+    c.translate(dx, dy);
     cached(c, (vertical ? 'rock:' : 'earth:') + x + ':' + y0 + ':' + w + ':' + h, (cc, pp) => (vertical ? rock : earth)(cc, pp, x, y0, w, h));
     c.restore();
     if (b.push) { // cinta: banda gris con marcas que se mueven en la dirección del empuje

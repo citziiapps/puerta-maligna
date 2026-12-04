@@ -1,0 +1,49 @@
+IDEAS: NIVELES MÁS MALVADOS PERO MENOS IMPREDECIBLES
+====================================================
+
+Objetivo: que el jugador muera una vez y piense "debí sospecharlo",
+no "esto era imposible".
+
+PRINCIPIOS
+----------
+1. Una mentira por nivel. Cada nivel enseña un truco nuevo; los siguientes
+   lo usan en tu contra (enseñar y luego traicionar). "Espejo" -> "Espejo roto"
+   lo hace muy bien.
+2. Avisar un instante antes. Un temblor, una grieta o un sonido de 0,15 s antes
+   de la trampa. La primera vez no da tiempo a esquivarla, pero en el reintento
+   el jugador reconoce la señal y aprende a leerla.
+3. Margen mínimo para reaccionar. Con SPEED = 220 hacen falta unos 0,25 s,
+   es decir, unos 55 px entre el disparador y el peligro. Por debajo de eso
+   la trampa es pura memoria.
+4. Nada que dependa de información que nunca se muestra. Lo invisible tiene
+   que dejar alguna pista: polvo, sombra o un leve brillo.
+5. Romper el patrón en la 3.ª repetición. Si dos trampas siguen la misma
+   lógica, el jugador espera la tercera: ahí es donde hay que fallarle.
+
+NIVEL POR NIVEL
+---------------
+- Puerta tímida: los pinchos salen solo 40 px por delante (0,18 s para
+  reaccionar). Moverlos a 60-70 px, o hacer que asomen un poco antes de salir.
+- Más pinchos: tres trampas idénticas, a la tercera ya es predecible y aburrido.
+  Que la 3.ª no aparezca donde esperas, sino donde aterrizas si la saltas
+  por adelantado.
+- Espejo: los controles se invierten a 50 px del foso, casi imposible de
+  reaccionar. Disparar en x~150 y añadir un destello o sonido de "espejo".
+- Mira arriba: el bloque invisible es la trampa más injusta; la solución
+  (subirse encima) no se puede deducir. Que suelte polvo al chocar o tenga
+  una sombra en el suelo, así en el reintento entiendes que hay algo ahí.
+- Lluvia de rocas: tres rocas iguales, el jugador aprende "frena y pasa".
+  Que la 2.ª caiga con retraso (castiga al que frena) y la 3.ª antes
+  (castiga al que corre).
+- Cinta traicionera: no tiene ninguna trampa, solo física. Una vez la dominas,
+  que la cinta cambie de sentido.
+- Desconfía: está bien como final. Que el giro (rotate) no llegue de golpe:
+  un aviso visual antes de girar.
+
+MEJORAS GENERALES (PARA TODOS LOS NIVELES)
+------------------------------------------
+- Animación de aviso común antes de cada trampa (un tipo de temblor por tipo
+  de trampa). El jugador aprende el idioma del juego. Es la que más aporta.
+- check.mjs como red de seguridad: que compruebe en cada nivel que hay al
+  menos 55 px entre disparador y peligro, para que ningún cambio futuro
+  vuelva a meter una trampa imposible de reaccionar.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Canvas, DashPathEffect, Path, Picture, Skia, createPicture } from '@shopify/react-native-skia';
@@ -83,6 +83,7 @@ function Root() {
   }, []);
 
   const mapPoints = useMapPoints();
+  const justWon = useRef(false); // al salir tras superar el nivel, el mapa abre en la vista del siguiente
 
   return (
     // Color de respaldo: si el lienzo tarda en pintar, nunca se ve blanco
@@ -96,8 +97,12 @@ function Root() {
         <Game
           key={screen.level}
           level={screen.level}
-          onExit={() => { setPage(Math.floor(screen.level / PAGE)); setScreen({ name: 'map' }); }}
-          onComplete={(r) => onComplete(screen.level, r)}
+          onExit={() => {
+            const next = justWon.current ? Math.min(screen.level + 1, LEVELS.length - 1) : screen.level;
+            justWon.current = false;
+            setPage(Math.floor(next / PAGE)); setScreen({ name: 'map' });
+          }}
+          onComplete={(r) => { justWon.current = true; onComplete(screen.level, r); }}
         />
       )}
     </View>

@@ -10,11 +10,12 @@ const COYOTE = 0.1, BUFFER = 0.12, DEATH_PAUSE = 0.7;
 
 type Rect = { x: number; y: number; w: number; h: number };
 // hidden: invisible hasta que lo tocas · push: cinta transportadora · breakable: se rompe agitando el móvil
-type Solid = Rect & { id: string; falling?: boolean; hidden?: boolean; push?: number; breakable?: boolean };
+type Solid = Rect & { id: string; falling?: boolean; hidden?: boolean; push?: number; breakable?: boolean; toX?: number }; // toX: se desliza hasta esa x
 // vy: cae (techo aplastante) · block: se dibuja como bloque en vez de pinchos
 type Hazard = Rect & { vy?: number; block?: boolean; toX?: number; down?: boolean }; // toX: se desliza hasta esa x · down: cuelgan del techo
-// jumpFrom: se dispara al saltar con el centro del jugador pasada esa x
-type Trigger = { x: number } | { nearDoor: number } | { jumpFrom: number };
+// jumpFrom: se dispara al saltar con el centro del jugador pasada esa x · landPast: al estar en el suelo pasada esa x
+// backPast: con el nivel ya girado, al volver hacia la izquierda por debajo de esa x
+type Trigger = { x: number } | { nearDoor: number } | { jumpFrom: number } | { landPast: number } | { backPast: number };
 type Trap = { trigger: Trigger } & (
   | { action: 'dropFloor'; target: string }
   | { action: 'spawnSpikes'; at: Hazard }
@@ -27,6 +28,7 @@ type Trap = { trigger: Trigger } & (
   | { action: 'notify'; text: string } // notificación falsa
   | { action: 'spikeAtLastDeath' } // el nivel recuerda dónde moriste
   | { action: 'moveSpikes'; index: number; dx: number } // los pinchos se apartan... hacia donde caes
+  | { action: 'moveFloor'; target: string; dx: number } // un trozo de suelo se desliza (el hueco cambia de sitio)
 );
 type Level = { name: string; door: Rect; solids: Solid[]; hazards?: Hazard[]; traps: Trap[] };
 // Cuánto se sube la vista (solo dibujo) para que el suelo no quede bajo los controles
@@ -38,33 +40,40 @@ const ceiling: Solid = { id: 'top', x: 0, y: 0, w: W, h: 40 };
 // techo bajo (base en 120): con la vista subida sigue visible bajo el marcador
 const lowCeiling = (): Solid => ({ id: 'top', x: 0, y: -60, w: W, h: 180 });
 const door = (x: number): Rect => ({ x, y: FLOOR - 40, w: 28, h: 40 });
-const spikes = (x: number, w: number, y = FLOOR - 15): Rect => ({ x, y, w, h: 15 });
+function spikes(x: number, w: number, y?: number): Rect {
+  'worklet'; // step() la llama en el hilo de UI (spikeAtLastDeath)
+  // FLOOR en el cuerpo, no como valor por defecto: el plugin de worklets no captura constantes de los parámetros
+  return { x, y: y ?? FLOOR - 15, w, h: 15 };
+}
 const pit = (x: number, w: number): Rect => ({ x, y: H - 15, w, h: 15 });
 
 export const LEVELS: Level[] = [
   {
     name: 'Confía en el suelo', door: door(720),
     // El trozo que cae mide 100: con un salto normal desde el borde se cruza (salto máximo: 150)
-    solids: [floor('a', 0, 400), floor('b', 400, 100), floor('c', 500, 300)],
-    traps: [{ trigger: { x: 410 }, action: 'dropFloor', target: 'b' }],
+    // Hueco a medio camino entre el inicio (40) y donde estaba (400): pilla antes de lo esperado
+    solids: [floor('a', 0, 220), floor('b', 220, 100), floor('c', 320, 480)],
+    traps: [{ trigger: { x: 230 }, action: 'dropFloor', target: 'b' }],
   },
   {
     name: 'Dos veces', door: door(720),
     // Ya sabes que el suelo cae... ahora caen dos trozos
-    solids: [floor('a', 0, 250), floor('b', 250, 80), floor('c', 330, 170), floor('d', 500, 80), floor('e', 580, 220)],
+    // El primero casi al salir; el segundo pegado a la puerta, cuando ya te confías
+    solids: [floor('a', 0, 120), floor('b', 120, 80), floor('c', 200, 420), floor('d', 620, 80), floor('e', 700, 100)],
     traps: [
-      { trigger: { x: 260 }, action: 'dropFloor', target: 'b' },
-      { trigger: { x: 510 }, action: 'dropFloor', target: 'd' },
+      { trigger: { x: 130 }, action: 'dropFloor', target: 'b' },
+      { trigger: { x: 630 }, action: 'dropFloor', target: 'd' },
     ],
   },
   {
     name: 'Tres veces', door: door(740),
     // Tres trozos: uno cae bajo tus pies, otro antes de que llegues y el último justo al aterrizar
-    solids: [floor('a', 0, 220), floor('b', 220, 80), floor('c', 300, 100), floor('d', 400, 80), floor('e', 480, 100), floor('f', 580, 70), floor('g', 650, 150)],
+    // Los tres seguidos en el centro, con islas de 60 entre ellos: sin tiempo para pensar
+    solids: [floor('a', 0, 220), floor('b', 220, 80), floor('c', 300, 60), floor('d', 360, 80), floor('e', 440, 60), floor('f', 500, 80), floor('g', 580, 220)],
     traps: [
       { trigger: { x: 230 }, action: 'dropFloor', target: 'b' },
-      { trigger: { x: 340 }, action: 'dropFloor', target: 'd' },
-      { trigger: { x: 590 }, action: 'dropFloor', target: 'f' },
+      { trigger: { x: 310 }, action: 'dropFloor', target: 'd' },
+      { trigger: { x: 510 }, action: 'dropFloor', target: 'f' },
     ],
   },
   {
@@ -72,7 +81,12 @@ export const LEVELS: Level[] = [
     solids: [floor('a', 0, 800)],
     traps: [
       { trigger: { x: 300 }, action: 'spawnSpikes', at: spikes(340, 40) },
-      { trigger: { nearDoor: 60 }, action: 'moveDoor', dx: 190 },
+      // La puerta huye cuando ya la tocas y salen pinchos bajo tus pies: andando, mueres seguro.
+      // nearDoor 30: salta con el jugador en 534-554, justo antes de tocar la puerta (560); los pinchos
+      // (540-570) lo pillan aunque vaya despacio. Única salida: llegar saltando.
+      // Va antes de moveDoor: si la puerta se mueve primero, ya no estás "cerca" y no saltaría.
+      { trigger: { nearDoor: 30 }, action: 'spawnSpikes', at: spikes(540, 30) },
+      { trigger: { nearDoor: 30 }, action: 'moveDoor', dx: 190 },
     ],
   },
   {
@@ -80,19 +94,24 @@ export const LEVELS: Level[] = [
     // Los pinchos salen de la nada, tres veces seguidas
     solids: [floor('a', 0, 800)],
     traps: [
-      { trigger: { x: 180 }, action: 'spawnSpikes', at: spikes(240, 30) },
+      // Pegado al inicio: el jugador ocupa 40-60; en cuanto avanza (x>42) salen en 62 y los toca ya.
+      // Única salida: salir saltando desde el primer momento.
+      { trigger: { x: 52 }, action: 'spawnSpikes', at: spikes(62, 30) },
       { trigger: { x: 400 }, action: 'spawnSpikes', at: spikes(460, 30) },
-      { trigger: { x: 600 }, action: 'spawnSpikes', at: spikes(660, 30) },
+      // Tan cerca del 2.º que, si lo saltas con un salto largo, sale justo donde aterrizas
+      { trigger: { x: 520 }, action: 'spawnSpikes', at: spikes(580, 30) },
     ],
   },
   {
     name: 'Pinchos traviesos', door: door(740),
     // Saltas los pinchos que ves... y salen otros donde ibas a caer. Mejor saltitos cortos.
+    // Los 4 apiñados antes de la puerta, con huecos de 55 (el jugador mide 20): hay que frenar en el aire.
     solids: [floor('a', 0, 800)],
-    hazards: [spikes(300, 30), spikes(560, 30)],
+    hazards: [spikes(360, 30), spikes(530, 30)],
     traps: [
-      { trigger: { x: 330 }, action: 'spawnSpikes', at: spikes(400, 30) },
-      { trigger: { x: 590 }, action: 'spawnSpikes', at: spikes(660, 30) },
+      { trigger: { x: 390 }, action: 'spawnSpikes', at: spikes(445, 30) },
+      // Pegado a la puerta (740); sale cuando ya casi llegas (~25 px): andando lo pisas, hay que llegar saltando
+      { trigger: { x: 670 }, action: 'spawnSpikes', at: spikes(705, 30) },
     ],
   },
   {
@@ -101,45 +120,59 @@ export const LEVELS: Level[] = [
     solids: [floor('a', 0, 800)],
     traps: [
       { trigger: { x: 330 }, action: 'moveDoor', dx: 200 },
-      { trigger: { x: 530 }, action: 'moveDoor', dx: 160 },
-      { trigger: { x: 530 }, action: 'spawnSpikes', at: spikes(580, 30) },
+      // 2.ª huida cuando ya la tocas (puerta en 580; el jugador la tocaría en x>560): salta con el
+      // jugador en 555-575 y los pinchos (560-590) lo pillan aunque vaya despacio. Hay que llegar saltando.
+      { trigger: { x: 565 }, action: 'moveDoor', dx: 160 },
+      { trigger: { x: 565 }, action: 'spawnSpikes', at: spikes(560, 30) },
+      // Y otros pegados a la puerta final (740), cuando ya casi llegas: otra vez hay que llegar saltando
+      { trigger: { x: 670 }, action: 'spawnSpikes', at: spikes(705, 30) },
     ],
   },
   {
     name: 'Espejo', door: door(740),
-    solids: [floor('a', 0, 300), floor('b', 380, 160), floor('c', 620, 180)],
+    // Al invertirse, cae el suelo justo detrás (200-248; el jugador está en 240-260):
+    // si sigues pulsando "derecha", retrocedes y caes
+    solids: [floor('a', 0, 200), floor('h', 200, 48), floor('a2', 248, 52), floor('b', 380, 160), floor('c', 620, 180)],
     hazards: [pit(300, 80), pit(540, 80)],
     traps: [
       { trigger: { x: 250 }, action: 'invertControls', secs: Infinity },
+      { trigger: { x: 250 }, action: 'dropFloor', target: 'h' },
       { trigger: { x: 600 }, action: 'spawnSpikes', at: spikes(660, 30) },
     ],
   },
   {
     name: 'Espejo roto', door: door(740),
-    // Se invierten... y cuando ya te acostumbraste, vuelven a la normalidad
-    solids: [floor('a', 0, 300), floor('b', 380, 180), floor('c', 640, 160)],
-    hazards: [pit(300, 80), pit(560, 80)],
+    // Se invierten... y nada más aterrizar del primer salto, vuelven a la normalidad
+    // El 2.º hueco se mueve: al saltarlo desde el borde, el trozo 'c1' tapa el hueco (560-640)
+    // y se abre otro en 640-720, justo donde cae un salto completo. Solución: saltito sobre c1 y luego saltar.
+    solids: [floor('a', 0, 300), floor('b', 380, 180), floor('c1', 640, 80), floor('c', 720, 80)],
+    hazards: [pit(300, 80), pit(560, 160)],
     traps: [
       { trigger: { x: 200 }, action: 'invertControls', secs: Infinity },
-      { trigger: { x: 480 }, action: 'invertControls', secs: 0 },
+      { trigger: { landPast: 380 }, action: 'invertControls', secs: 0 },
+      { trigger: { jumpFrom: 500 }, action: 'moveFloor', target: 'c1', dx: -80 },
     ],
   },
   {
     name: 'Mira arriba', door: door(740),
     // Bloque invisible sobre el foso: su base (276) queda a 36 de la cabeza, así que cualquier salto choca
     // y caes al foso. Su parte de arriba (262) se alcanza con un salto completo (sube 86, hacen falta 78).
-    solids: [floor('a', 0, 520), floor('b', 600, 200), { id: 'h', x: 520, y: 262, w: 80, h: 14, hidden: true }],
+    // Sobresale 40 por cada lado del foso (480-680): no se puede rodear saltando, hay que subirse encima.
+    solids: [floor('a', 0, 520), floor('b', 600, 200), { id: 'h', x: 480, y: 262, w: 200, h: 14, hidden: true }],
     hazards: [pit(520, 80)],
-    traps: [{ trigger: { x: 280 }, action: 'spawnSpikes', at: { x: 330, y: -80, w: 70, h: 80, vy: 900, block: true } }],
+    // La roca cae al PISAR pasado 320: andando o corriendo te aplasta (corriendo no sales de 310-410 a tiempo).
+    // Solución: saltar la zona desde antes (x 260-300) y aterrizar pasado 410: cae detrás de ti.
+    traps: [{ trigger: { landPast: 320 }, action: 'spawnSpikes', at: { x: 310, y: -80, w: 100, h: 80, vy: 900, block: true } }],
   },
   {
     name: 'Lluvia de rocas', door: door(740),
-    // Tres techos aplastantes: frena antes de cada uno
+    // Tres rocas como en "Mira arriba": caen al PISAR su zona y te aplastan andando o corriendo.
+    // Hay que saltar cada zona desde unos 10-50 px antes de la roca y aterrizar pasada: cae detrás.
     solids: [floor('a', 0, 800)],
     traps: [
-      { trigger: { x: 180 }, action: 'spawnSpikes', at: { x: 220, y: -80, w: 70, h: 80, vy: 900, block: true } },
-      { trigger: { x: 400 }, action: 'spawnSpikes', at: { x: 440, y: -80, w: 70, h: 80, vy: 900, block: true } },
-      { trigger: { x: 600 }, action: 'spawnSpikes', at: { x: 640, y: -80, w: 70, h: 80, vy: 900, block: true } },
+      { trigger: { landPast: 190 }, action: 'spawnSpikes', at: { x: 180, y: -80, w: 100, h: 80, vy: 900, block: true } },
+      { trigger: { landPast: 410 }, action: 'spawnSpikes', at: { x: 400, y: -80, w: 100, h: 80, vy: 900, block: true } },
+      { trigger: { landPast: 630 }, action: 'spawnSpikes', at: { x: 620, y: -80, w: 100, h: 80, vy: 900, block: true } },
     ],
   },
   {
@@ -154,13 +187,16 @@ export const LEVELS: Level[] = [
   },
   {
     name: 'Montaña rusa', door: door(764),
-    // La gravedad se invierte dos veces
-    solids: [floor('a', 0, 800), lowCeiling()],
+    // La gravedad se invierte dos veces. Por el techo se camina en x~253-363 y luego ~641-780 (la 2.ª dura 1,5 s para que el hueco mate):
+    // en la 1.ª salen pinchos colgando ahí; en la 2.ª se cae un trozo de techo y queda un hueco al vacío.
+    solids: [floor('a', 0, 800), { ...lowCeiling(), w: 680 }, { ...lowCeiling(), id: 'top2', x: 680, w: 90 }, { ...lowCeiling(), id: 'top3', x: 770, w: 30 }],
     // Entre las dos inversiones hay suelo de sobra: aterrizas y caminas antes de volver a subir
     hazards: [spikes(220, 140), spikes(620, 90)],
     traps: [
       { trigger: { x: 150 }, action: 'flipGravity', secs: 1 },
-      { trigger: { x: 540 }, action: 'flipGravity', secs: 1.1 },
+      { trigger: { x: 150 }, action: 'spawnSpikes', at: { x: 300, y: 120, w: 30, h: 15, down: true } },
+      { trigger: { x: 540 }, action: 'flipGravity', secs: 1.5 },
+      { trigger: { x: 540 }, action: 'dropFloor', target: 'top2' },
     ],
   },
   {
@@ -177,6 +213,8 @@ export const LEVELS: Level[] = [
     traps: [
       { trigger: { x: 120 }, action: 'swapButtons' },
       { trigger: { x: 450 }, action: 'invertControls', secs: Infinity },
+      // a medio camino entre el 2.º hueco (acaba en 640) y la puerta (740); salen al pasar el hueco
+      { trigger: { x: 640 }, action: 'spawnSpikes', at: spikes(675, 30) },
     ],
   },
   {
@@ -191,8 +229,10 @@ export const LEVELS: Level[] = [
     name: 'Cinta traicionera', door: door(740),
     // Esta cinta empuja hacia delante... directo al foso
     solids: [floor('a', 0, 200), floor('b', 200, 300, { push: 260 }), floor('c', 580, 220)],
-    hazards: [pit(500, 80)],
-    traps: [],
+    // Pinchos entre el foso y la puerta salvo un hueco de 50 (640-690): hay que caer ahí y luego saltar a la puerta.
+    // Los segundos (690-740) no se ven: salen al aterrizar en el hueco, cuando ya parecía libre hasta la puerta.
+    hazards: [pit(500, 80), spikes(580, 60)],
+    traps: [{ trigger: { landPast: 640 }, action: 'spawnSpikes', at: spikes(690, 50) }],
   },
   {
     name: 'Muro', door: door(740),
@@ -204,11 +244,18 @@ export const LEVELS: Level[] = [
   },
   {
     name: 'Desconfía', door: door(740),
+    // Tras girar, la puerta huye al otro extremo (x 20) y la vuelta está llena de trampas:
+    // pinchos fijos en 560 (ya saltados a la ida), el suelo 'b' cae bajo tus pies y salen pinchos en 170.
     solids: [floor('a', 0, 300), floor('b', 300, 100), floor('c', 400, 400)],
+    hazards: [spikes(560, 30)],
     traps: [
       { trigger: { x: 60 }, action: 'spikeAtLastDeath' },
       { trigger: { x: 450 }, action: 'rotate', deg: 180 },
-      { trigger: { nearDoor: 50 }, action: 'moveDoor', dx: -300 },
+      { trigger: { nearDoor: 50 }, action: 'moveDoor', dx: -720 },
+      // a la vuelta: si pisas 'b' andando se cae contigo (hay que saltarlo desde 'c')
+      { trigger: { backPast: 390 }, action: 'dropFloor', target: 'b' },
+      // y pinchos que salen justo delante cuando ya ves la puerta
+      { trigger: { backPast: 230 }, action: 'spawnSpikes', at: spikes(170, 30) },
     ],
   },
 ];
@@ -351,8 +398,11 @@ export function step(s: State, inp: Input, dt: number) {
     const cx = s.x + PW / 2;
     const on = 'x' in tr ? cx > tr.x
       : 'jumpFrom' in tr ? cx > tr.jumpFrom && s.air && s.vy * s.grav < 0
+      : 'landPast' in tr ? cx > tr.landPast && !s.air
+      : 'backPast' in tr ? s.rot !== 0 && cx < tr.backPast
       : Math.abs(cx - (s.door.x + s.door.w / 2)) < tr.nearDoor;
     if (!on) continue;
+    if (t.action === 'spikeAtLastDeath' && s.lastDeathX < 0) continue; // sin muerte previa no hace nada: que no suene
     s.fired[i] = true;
     s.trapsFired++;
     switch (t.action) {
@@ -366,10 +416,14 @@ export function step(s: State, inp: Input, dt: number) {
       case 'rotate': s.rot = t.deg; break;
       case 'notify': s.notify = t.text; s.notifyN++; break;
       case 'moveSpikes': { const h = s.hazards[t.index]; if (h) h.toX = h.x + t.dx; break; }
+      case 'moveFloor': for (const b of s.solids) if (b.id === t.target) b.toX = b.x + t.dx; break;
       case 'spikeAtLastDeath': if (s.lastDeathX >= 0) s.hazards.push(spikes(s.lastDeathX - 5, 30)); break;
     }
   }
-  for (const b of s.solids) if (b.falling) b.y += 700 * dt;
+  for (const b of s.solids) {
+    if (b.falling) b.y += 700 * dt;
+    if (b.toX !== undefined) b.x = b.x < b.toX ? Math.min(b.toX, b.x + 300 * dt) : Math.max(b.toX, b.x - 300 * dt);
+  }
   for (const h of s.hazards) {
     if (h.vy) h.y += h.vy * dt;
     if (h.toX !== undefined) h.x = h.x < h.toX ? Math.min(h.toX, h.x + 300 * dt) : Math.max(h.toX, h.x - 300 * dt);
