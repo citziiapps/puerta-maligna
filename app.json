@@ -22,6 +22,8 @@
       "predictiveBackGestureEnabled": false,
       "permissions": [
         "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ]
     },
@@ -46,9 +48,9 @@
       "expo-secure-store"
     ],
     "extra": {
-      "eas": {
-        "projectId": "ec045f52-56d7-4477-b5a8-8d418fa107c0"
-      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }
