@@ -31,6 +31,9 @@ export default function App() {
   );
 }
 
+// Solo en desarrollo: EXPO_PUBLIC_UNLOCK_ALL=1 abre todos los niveles del mapa (sin tocar el progreso guardado)
+const UNLOCK_ALL = __DEV__ && process.env.EXPO_PUBLIC_UNLOCK_ALL === '1';
+
 // Solo en desarrollo: EXPO_PUBLIC_START=map o game:3 abre directamente esa pantalla
 function startScreen(): Screen {
   const v = __DEV__ ? process.env.EXPO_PUBLIC_START : undefined;
@@ -326,7 +329,7 @@ function LevelMap({ pts, page, onPage, progress, onBack, onPick }: {
       {LEVELS.slice(page * PAGE, page * PAGE + PAGE).map((L, j) => {
         const i = page * PAGE + j;
         const r = progress[L.name];
-        const open = i <= furthest + 1;
+        const open = UNLOCK_ALL || i <= furthest + 1;
         const current = i === next;
         return (
           <Pressable
