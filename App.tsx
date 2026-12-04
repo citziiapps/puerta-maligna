@@ -12,7 +12,7 @@ import { H, LEVELS, W } from './engine';
 import { C, drawBackground, drawGround, drawHero, type HeroFrame } from './art';
 import { FONT, FONT_BOLD } from './ui';
 import { play, sound } from './sfx';
-import { fetchRanking, getPlayer, rankingEnabled, setPlayerName, submitScores, type Row } from './ranking';
+import { fetchRanking, fetchSaved, rankingEnabled, submitScores, type Row, type Saved } from './ranking';
 
 // ponytail: tres pantallas con un useState; Expo Router cuando haya rutas profundas o enlaces
 type Screen = { name: 'home' } | { name: 'map' } | { name: 'ranking' } | { name: 'game'; level: number };
@@ -59,6 +59,18 @@ function Root() {
         setProgress(saved);
         setPage(Math.floor(Math.max(0, firstPending(saved)) / PAGE)); // el mapa abre donde vas
         submitScores(saved); // sincroniza lo que no llegó a subirse (sin red, o anterior al ranking)
+      } else if (rankingEnabled) {
+        // Sin progreso local (app recién instalada o reinstalada): recupera el guardado en el servidor
+        // ponytail: si reinstala sin red y juega antes de tener conexión, ya no se recupera; fusionar siempre al arrancar si pasa
+        fetchSaved().then(({ scores }) => {
+          if (!Object.keys(scores).length) return;
+          setProgress((prev) => {
+            const next = { ...scores, ...prev }; // lo jugado mientras cargaba manda
+            AsyncStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+            setPage(Math.floor(Math.max(0, firstPending(next)) / PAGE));
+            return next;
+          });
+        }, () => {});
       }
       sound.muted = m === '1';
       setMuted(sound.muted);
@@ -211,21 +223,20 @@ function Home({ progress, muted, onMute, onPlay, onRanking }: { progress: Progre
 // Ranking general: top 50 y tu nombre (sin nombre no se publica nada)
 function Ranking({ progress, onBack }: { progress: Progress; onBack: () => void }) {
   const ins = useSafeAreaInsets();
-  const [me, setMe] = useState<{ id: string; name: string }>();
+  const [me, setMe] = useState<Saved>();
   const [draft, setDraft] = useState('');
   const [rows, setRows] = useState<Row[]>();
   const [error, setError] = useState(false);
   const fetchRows = useCallback(() => fetchRanking().then(setRows, () => setError(true)), []);
   const load = () => { setError(false); fetchRows(); };
-  useEffect(() => { getPlayer().then((p) => { setMe(p); setDraft(p.name); }); fetchRows(); }, [fetchRows]);
+  useEffect(() => { fetchSaved().then((p) => { setMe(p); setDraft(p.name ?? ''); }, () => {}); fetchRows(); }, [fetchRows]);
 
   const save = async () => {
     const name = draft.trim().slice(0, 16);
     if (!me || !name || name === me.name) return;
     play('click');
-    await setPlayerName(name);
     setMe({ ...me, name });
-    await submitScores(progress);
+    await submitScores(progress, name);
     load();
   };
 

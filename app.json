@@ -38,7 +38,8 @@
         }
       ],
       "./plugins/with-upload-key.js",
-      "./plugins/with-small-apk.js"
+      "./plugins/with-small-apk.js",
+      "expo-secure-store"
     ]
   }
 }
