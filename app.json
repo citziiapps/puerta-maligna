@@ -1,14 +1,14 @@
 {
   "expo": {
     "name": "Puerta Maligna",
-    "slug": "level-devil",
+    "slug": "puerta-maligna",
     "version": "1.0.0",
     "orientation": "landscape",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.citziiapps.level-devil",
+      "bundleIdentifier": "com.citziiapps.puertamaligna",
       "appleTeamId": "2GW5ZKJG9J"
     },
     "android": {
