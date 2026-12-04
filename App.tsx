@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Canvas, DashPathEffect, Path, Picture, Skia, createPicture } from '@shopify/react-native-skia';
 import { useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-reanimated';
@@ -12,9 +12,10 @@ import { H, LEVELS, W } from './engine';
 import { C, drawBackground, drawGround, drawHero, type HeroFrame } from './art';
 import { FONT, FONT_BOLD } from './ui';
 import { play, sound } from './sfx';
+import { fetchRanking, getPlayer, rankingEnabled, setPlayerName, submitScores, type Row } from './ranking';
 
 // ponytail: tres pantallas con un useState; Expo Router cuando haya rutas profundas o enlaces
-type Screen = { name: 'home' } | { name: 'map' } | { name: 'game'; level: number };
+type Screen = { name: 'home' } | { name: 'map' } | { name: 'ranking' } | { name: 'game'; level: number };
 // Progreso por nombre de nivel: insertar niveles nuevos no descoloca lo ya superado
 type Progress = Record<string, { deaths: number; time: number }>;
 const PROGRESS_KEY = 'progress.v2';
@@ -57,6 +58,7 @@ function Root() {
         const saved: Progress = JSON.parse(p);
         setProgress(saved);
         setPage(Math.floor(Math.max(0, firstPending(saved)) / PAGE)); // el mapa abre donde vas
+        submitScores(saved); // sincroniza lo que no llegó a subirse (sin red, o anterior al ranking)
       }
       sound.muted = m === '1';
       setMuted(sound.muted);
@@ -78,6 +80,7 @@ function Root() {
       const better = !old || r.deaths < old.deaths || (r.deaths === old.deaths && r.time < old.time);
       const next = better ? { ...prev, [name]: r } : prev;
       AsyncStorage.setItem(PROGRESS_KEY, JSON.stringify(next));
+      if (better) submitScores(next);
       return next;
     });
   }, []);
@@ -91,7 +94,8 @@ function Root() {
       <StatusBar hidden />
       {/* Un solo lienzo de fondo para todas las pantallas: nunca se desmonta */}
       <Scenery screen={screen.name} mapPoints={mapPoints.slice(0, Math.min(PAGE, LEVELS.length - page * PAGE))} />
-      {(fontsLoaded || fontError) && screen.name === 'home' && <Home progress={progress} muted={muted} onMute={toggleMute} onPlay={() => setScreen({ name: 'map' })} />}
+      {(fontsLoaded || fontError) && screen.name === 'home' && <Home progress={progress} muted={muted} onMute={toggleMute} onPlay={() => setScreen({ name: 'map' })} onRanking={() => setScreen({ name: 'ranking' })} />}
+      {(fontsLoaded || fontError) && screen.name === 'ranking' && <Ranking progress={progress} onBack={() => setScreen({ name: 'home' })} />}
       {(fontsLoaded || fontError) && screen.name === 'map' && <LevelMap pts={mapPoints} page={page} onPage={setPage} progress={progress} onBack={() => setScreen({ name: 'home' })} onPick={(level) => setScreen({ name: 'game', level })} />}
       {(fontsLoaded || fontError) && screen.name === 'game' && (
         <Game
@@ -177,7 +181,7 @@ function Scenery({ screen, mapPoints }: { screen: Screen['name']; mapPoints: { x
   );
 }
 
-function Home({ progress, muted, onMute, onPlay }: { progress: Progress; muted: boolean; onMute: () => void; onPlay: () => void }) {
+function Home({ progress, muted, onMute, onPlay, onRanking }: { progress: Progress; muted: boolean; onMute: () => void; onPlay: () => void; onRanking: () => void }) {
   const ins = useSafeAreaInsets();
   const done = Object.keys(progress).length;
   const totalStars = Object.values(progress).reduce((n, r) => n + stars(r.deaths), 0);
@@ -195,6 +199,74 @@ function Home({ progress, muted, onMute, onPlay }: { progress: Progress; muted: 
       <Pressable style={({ pressed }) => [styles.corner, { top: ins.top + 14, right: ins.right + 14 }, pressed && styles.pressed]} onPress={onMute} hitSlop={10}>
         <Text style={styles.cornerText}>{muted ? 'SIN SONIDO' : 'SONIDO'}</Text>
       </Pressable>
+      {rankingEnabled && (
+        <Pressable style={({ pressed }) => [styles.corner, { top: ins.top + 14, left: ins.left + 14 }, pressed && styles.pressed]} onPress={() => { play('click'); onRanking(); }} hitSlop={10}>
+          <Text style={styles.cornerText}>RANKING</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+// Ranking general: top 50 y tu nombre (sin nombre no se publica nada)
+function Ranking({ progress, onBack }: { progress: Progress; onBack: () => void }) {
+  const ins = useSafeAreaInsets();
+  const [me, setMe] = useState<{ id: string; name: string }>();
+  const [draft, setDraft] = useState('');
+  const [rows, setRows] = useState<Row[]>();
+  const [error, setError] = useState(false);
+  const fetchRows = useCallback(() => fetchRanking().then(setRows, () => setError(true)), []);
+  const load = () => { setError(false); fetchRows(); };
+  useEffect(() => { getPlayer().then((p) => { setMe(p); setDraft(p.name); }); fetchRows(); }, [fetchRows]);
+
+  const save = async () => {
+    const name = draft.trim().slice(0, 16);
+    if (!me || !name || name === me.name) return;
+    play('click');
+    await setPlayerName(name);
+    setMe({ ...me, name });
+    await submitScores(progress);
+    load();
+  };
+
+  return (
+    <View style={[styles.full, { paddingTop: ins.top + 12, paddingBottom: ins.bottom + 8, paddingLeft: ins.left + 14, paddingRight: ins.right + 14 }]}>
+      <View style={[styles.mapHeader, { top: ins.top + 12, left: ins.left + 14 }]}>
+        <Pressable style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]} onPress={() => { play('click'); onBack(); }} hitSlop={10}>
+          <Text style={styles.backText}>{'<'}</Text>
+        </Pressable>
+        <Text style={styles.mapTitle}>RANKING</Text>
+      </View>
+      <View style={styles.nameRow}>
+        <TextInput
+          style={styles.nameInput} value={draft} onChangeText={setDraft} onSubmitEditing={save} onBlur={save}
+          placeholder="Tu nombre" placeholderTextColor={C.rockLight} maxLength={16} autoCorrect={false} returnKeyType="done"
+        />
+        {!me?.name && <Text style={styles.hint}>pon un nombre para aparecer</Text>}
+      </View>
+      <View style={styles.board}>
+        {error ? (
+          <Pressable onPress={load}><Text style={styles.rowText}>Sin conexión. Toca para reintentar</Text></Pressable>
+        ) : !rows ? (
+          <ActivityIndicator color={cream} />
+        ) : (
+          <FlatList
+            data={rows}
+            keyExtractor={(r) => r.id}
+            ListEmptyComponent={<Text style={styles.rowText}>Nadie todavía. ¡Sé el primero!</Text>}
+            renderItem={({ item, index }) => (
+              <View style={[styles.row, item.id === me?.id && styles.rowMe]}>
+                <Text style={[styles.rowText, { width: 36 }]}>{index + 1}</Text>
+                <Text style={[styles.rowText, { flex: 1 }]} numberOfLines={1}>{item.name}</Text>
+                <Text style={[styles.rowText, { color: C.gold, width: 70 }]}>★ {item.stars}</Text>
+                <Text style={[styles.rowText, { width: 60 }]}>{item.levels}/{LEVELS.length}</Text>
+                <Text style={[styles.rowText, { width: 70 }]}>💀 {item.deaths}</Text>
+                <Text style={[styles.rowText, { width: 80, textAlign: 'right' }]}>{fmt(item.time)}</Text>
+              </View>
+            )}
+          />
+        )}
+      </View>
     </View>
   );
 }
@@ -280,5 +352,12 @@ const styles = StyleSheet.create({
   nodeInfo: { color: cream, fontSize: 12, fontFamily: FONT, backgroundColor: ink, paddingHorizontal: 4 },
   dim: { opacity: 0.35 },
   pageText: { color: cream, fontSize: 22, fontFamily: FONT_BOLD, textShadowColor: ink, textShadowRadius: 0, textShadowOffset: { width: 2, height: 2 } },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 4, marginLeft: 260, alignSelf: 'flex-start' },
+  nameInput: { backgroundColor: cream, borderWidth: 3, borderColor: ink, color: ink, fontFamily: FONT_BOLD, fontSize: 18, width: 200, paddingHorizontal: 8, paddingVertical: 4 },
+  hint: { color: cream, fontSize: 14, fontFamily: FONT, backgroundColor: ink, paddingHorizontal: 4 },
+  board: { flex: 1, alignSelf: 'stretch', marginTop: 14, backgroundColor: ink, borderWidth: 3, borderColor: cream, padding: 8, justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingHorizontal: 6 },
+  rowMe: { backgroundColor: C.grass },
+  rowText: { color: cream, fontSize: 16, fontFamily: FONT },
   allDone: { position: 'absolute', color: cream, fontSize: 20, fontFamily: FONT_BOLD, backgroundColor: ink, paddingHorizontal: 10 },
 });

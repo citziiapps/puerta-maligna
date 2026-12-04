@@ -42,3 +42,4 @@ yarn-error.*
 
 # graphify (grafo local, no se versiona)
 graphify-out/
+.env
