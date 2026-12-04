@@ -259,6 +259,7 @@ function door(c: SkCanvas, p: SkPaint, x0: number, y0: number, w: number, h: num
   px(c, p, x + 2, y + 4, w - 4, h - 4, C.wood);
   for (let lx = x + 8; lx < x + w - 2; lx += 8) px(c, p, lx, y + 4, P, h - 4, C.woodDark);
   px(c, p, x + w - 8, snap(y + h * 0.55), P * 2, P * 2, C.gold);
+  if (frame < 0) return; // puerta falsa: sin destellos (la única pista)
   // Destellos que parpadean
   if (frame % 60 < 30) {
     px(c, p, x - 8, y + 6, P, P, C.gold);
@@ -294,10 +295,15 @@ export function drawWorld(c: SkCanvas, s: State, ext: number, lift: number) {
   if (s.invert > 0) px(c, p, -ext, -ext, W + ext * 2, H + ext * 2, '#5b2a86', 0.35);
   else if (s.grav < 0) px(c, p, -ext, -ext, W + ext * 2, H + ext * 2, '#2a86a0', 0.3);
 
+  // Cámara vertical (0 en los niveles de una pantalla)
+  const LH = LEVELS[s.level].height ?? H;
+  c.translate(0, -snap(s.camY));
+
   door(c, p, s.door.x, s.door.y, s.door.w, s.door.h, s.frame);
 
   for (const hz of s.hazards) {
     const { w, h, down } = hz;
+    if (hz.fake) { door(c, p, hz.x, hz.y, w, h, -1); continue; }
     c.save();
     c.translate(snap(hz.x), snap(hz.y)); // se graba en (0,0) y se coloca: vale igual quieto que en movimiento
     if (hz.block) { // techo aplastante: roca con pinchos abajo
@@ -307,21 +313,24 @@ export function drawWorld(c: SkCanvas, s: State, ext: number, lift: number) {
     }
     c.restore();
     // los fosos con pinchos tienen fondo de tierra
-    if (!hz.block && hz.y + hz.h >= H) { const x = hz.x; cached(c, 'pit:' + x + ':' + w + ':' + ext, (cc, pp) => earth(cc, pp, x, H, w, ext)); }
+    if (!hz.block && hz.y + hz.h >= LH) { const x = hz.x; cached(c, 'pit:' + x + ':' + w + ':' + ext, (cc, pp) => earth(cc, pp, x, H, w, ext)); }
   }
 
   // Todos los bloques se ven igual: nada delata cuál cae, cuál se rompe o cuál empuja
   const defs = LEVELS[s.level].solids;
   for (let i = 0; i < s.solids.length; i++) {
     const b = s.solids[i];
-    if (b.hidden) continue;
+    if (b.hidden) { // invisible, pero cada poco deja ver un brillo leve
+      if (s.frame % 100 < 5) px(c, p, snap(b.x), snap(b.y), b.w, b.h, C.cream, 0.18);
+      continue;
+    }
     // Se graba en su posición original y, si cae o se desliza, se desplaza: no se redibuja
     const y0 = defs[i].y, dy = snap(b.y - y0), dx = snap(b.x - defs[i].x);
     let x = snap(defs[i].x), w = b.w;
     if (x <= 0) { x -= ext; w += ext; }
     if (b.x + b.w >= W) w += ext;
     const vertical = b.h > b.w || y0 < 60 || b.id === 'top'; // muros y techos son de roca
-    const h = vertical ? b.h : b.h + (y0 + b.h >= H ? ext : 0);
+    const h = vertical ? b.h : b.h + (y0 + b.h >= LH ? ext : 0);
     c.save();
     c.translate(dx, dy);
     cached(c, (vertical ? 'rock:' : 'earth:') + x + ':' + y0 + ':' + w + ':' + h, (cc, pp) => (vertical ? rock : earth)(cc, pp, x, y0, w, h));

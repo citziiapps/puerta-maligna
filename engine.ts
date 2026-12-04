@@ -10,12 +10,14 @@ const COYOTE = 0.1, BUFFER = 0.12, DEATH_PAUSE = 0.7;
 
 type Rect = { x: number; y: number; w: number; h: number };
 // hidden: invisible hasta que lo tocas · push: cinta transportadora · breakable: se rompe agitando el móvil
-type Solid = Rect & { id: string; falling?: boolean; hidden?: boolean; push?: number; breakable?: boolean; toX?: number }; // toX: se desliza hasta esa x
+type Solid = Rect & { id: string; falling?: boolean; hidden?: boolean; push?: number; breakable?: boolean; toX?: number; toY?: number; speed?: number }; // toX/toY: se desliza hasta ahí
 // vy: cae (techo aplastante) · block: se dibuja como bloque en vez de pinchos
-type Hazard = Rect & { vy?: number; block?: boolean; toX?: number; down?: boolean }; // toX: se desliza hasta esa x · down: cuelgan del techo
+// fake: puerta falsa (se dibuja como puerta, sin destellos, y mata)
+type Hazard = Rect & { vy?: number; block?: boolean; toX?: number; down?: boolean; fake?: boolean }; // toX: se desliza hasta esa x · down: cuelgan del techo
 // jumpFrom: se dispara al saltar con el centro del jugador pasada esa x · landPast: al estar en el suelo pasada esa x
 // backPast: con el nivel ya girado, al volver hacia la izquierda por debajo de esa x
-type Trigger = { x: number } | { nearDoor: number } | { jumpFrom: number } | { landPast: number } | { backPast: number };
+// zone: el centro del jugador entra en ese rectángulo (en niveles verticales, para saber en qué piso estás); ground: solo pisándolo
+type Trigger = { x: number } | { nearDoor: number } | { jumpFrom: number } | { landPast: number } | { backPast: number } | { zone: Rect; ground?: boolean };
 type Trap = { trigger: Trigger } & (
   | { action: 'dropFloor'; target: string }
   | { action: 'spawnSpikes'; at: Hazard }
@@ -27,9 +29,12 @@ type Trap = { trigger: Trigger } & (
   | { action: 'rotate'; deg: number }
   | { action: 'notify'; text: string } // notificación falsa
   | { action: 'moveSpikes'; index: number; dx: number } // los pinchos se apartan... hacia donde caes
-  | { action: 'moveFloor'; target: string; dx: number } // un trozo de suelo se desliza (el hueco cambia de sitio)
+  | { action: 'moveFloor'; target: string; dx?: number; dy?: number; speed?: number } // un trozo de suelo se desliza (el hueco cambia de sitio; con dy, ascensor)
+  | { action: 'pushFloor'; target: string; push: number } // la cinta cambia de sentido (o un suelo normal se vuelve cinta)
+  | { action: 'dropSpikes'; index: number } // los pinchos que cuelgan del techo caen
 );
-type Level = { name: string; door: Rect; solids: Solid[]; hazards?: Hazard[]; traps: Trap[] };
+// height: niveles verticales más altos que la pantalla (la cámara sigue al jugador) · spawn: posición inicial
+type Level = { name: string; door: Rect; solids: Solid[]; hazards?: Hazard[]; traps: Trap[]; height?: number; spawn?: [number, number] };
 // Cuánto se sube la vista (solo dibujo) para que el suelo no quede bajo los controles
 export const LIFT = 60;
 const SPAWN: [number, number] = [40, 300]; // todos los niveles empiezan igual
@@ -41,6 +46,18 @@ const lowCeiling = (): Solid => ({ id: 'top', x: 0, y: -60, w: W, h: 180 });
 const door = (x: number): Rect => ({ x, y: FLOOR - 40, w: 28, h: 40 });
 const spikes = (x: number, w: number, y = FLOOR - 15): Rect => ({ x, y, w, h: 15 });
 const pit = (x: number, w: number): Rect => ({ x, y: H - 15, w, h: 15 });
+// Niveles verticales: pisos de 20 de grosor, separados 130 (se sube con escalones de 65; el techo deja saltos casi completos)
+const tier = (id: string, x: number, y: number, w: number, extra?: Partial<Solid>): Solid => ({ id, x, y, w, h: 20, ...extra });
+const stepUp = (id: string, x: number, y: number, w = 140): Solid => ({ id, x, y: y - 65, w, h: 65 });
+const doorAt = (x: number, y: number): Rect => ({ x, y: y - 40, w: 28, h: 40 });
+const fakeDoor = (x: number, y: number): Hazard => ({ ...doorAt(x, y), fake: true });
+const hang = (x: number, y: number, w = 30): Hazard => ({ x, y, w, h: 15, down: true }); // pinchos colgando bajo un techo en y
+// Cámara: el jugador queda a esta altura de la vista
+const CAM = 270;
+const camFor = (L: Level, y: number) => {
+  'worklet';
+  return Math.max(0, Math.min((L.height ?? H) - H, y - CAM));
+};
 
 export const LEVELS: Level[] = [
   {
@@ -75,7 +92,8 @@ export const LEVELS: Level[] = [
     name: 'Puerta tímida', door: door(560),
     solids: [floor('a', 0, 800)],
     traps: [
-      { trigger: { x: 300 }, action: 'spawnSpikes', at: spikes(340, 40) },
+      // Salen 60 px por delante (0,27 s): da tiempo a reaccionar, no es pura memoria
+      { trigger: { x: 270 }, action: 'spawnSpikes', at: spikes(340, 40) },
       // La puerta huye cuando ya la tocas y salen pinchos bajo tus pies: andando, mueres seguro.
       // nearDoor 30: salta con el jugador en 534-554, justo antes de tocar la puerta (560); los pinchos
       // (540-570) lo pillan aunque vaya despacio. Única salida: llegar saltando.
@@ -124,6 +142,17 @@ export const LEVELS: Level[] = [
     ],
   },
   {
+    name: 'Puerta falsa', door: doorAt(650, 200),
+    // Dos alturas: abajo, la puerta de siempre (740)... falsa, sin destellos, y mata.
+    // La de verdad está arriba, en la plataforma alta. Se sube por 'p1' (70 de altura cada salto).
+    solids: [floor('a', 0, 800), { id: 'p1', x: 340, y: 270, w: 120, h: 20 }, { id: 'p2', x: 560, y: 200, w: 140, h: 20 }],
+    hazards: [fakeDoor(740, FLOOR)],
+    traps: [
+      // Subiendo a p1, salen pinchos en el suelo bajo el salto a p2: si te quedas corto, caes encima
+      { trigger: { zone: { x: 340, y: 200, w: 120, h: 80 } }, action: 'spawnSpikes', at: spikes(470, 80) },
+    ],
+  },
+  {
     name: 'Espejo', door: door(740),
     // Al invertirse, cae el suelo justo detrás (200-248; el jugador está en 240-260):
     // si sigues pulsando "derecha", retrocedes y caes
@@ -166,8 +195,10 @@ export const LEVELS: Level[] = [
     solids: [floor('a', 0, 800)],
     traps: [
       { trigger: { x: 160 }, action: 'spawnSpikes', at: { x: 180, y: -80, w: 100, h: 80, vy: 900, block: true } },
-      { trigger: { x: 380 }, action: 'spawnSpikes', at: { x: 400, y: -80, w: 100, h: 80, vy: 900, block: true } },
-      { trigger: { x: 600 }, action: 'spawnSpikes', at: { x: 620, y: -80, w: 100, h: 80, vy: 900, block: true } },
+      // La 2.ª sale de más arriba: cae 0,2 s más tarde y castiga al que arranca sin esperar a verla pasar
+      { trigger: { x: 380 }, action: 'spawnSpikes', at: { x: 400, y: -260, w: 100, h: 80, vy: 900, block: true } },
+      // La 3.ª salta antes: castiga al que ya va con prisa
+      { trigger: { x: 560 }, action: 'spawnSpikes', at: { x: 620, y: -80, w: 100, h: 80, vy: 900, block: true } },
     ],
   },
   {
@@ -230,11 +261,61 @@ export const LEVELS: Level[] = [
     traps: [{ trigger: { landPast: 640 }, action: 'spawnSpikes', at: spikes(690, 50) }],
   },
   {
+    name: 'Cinta al revés', door: door(740),
+    // La cinta te frena (empuja hacia atrás)... y a mitad cambia de sentido y te lanza a los pinchos.
+    // Soltar no basta para frenar: hay que pulsar atrás, o saltarlos.
+    solids: [floor('a', 0, 200), floor('b', 200, 300, { push: -120 }), floor('c', 500, 300)],
+    hazards: [spikes(560, 30)],
+    traps: [
+      { trigger: { x: 330 }, action: 'pushFloor', target: 'b', push: 300 },
+      // Y la del final de la cinta, ya en tierra firme, se vuelve cinta hacia atrás justo antes de la puerta
+      { trigger: { landPast: 620 }, action: 'pushFloor', target: 'c', push: -160 },
+    ],
+  },
+  {
     name: 'Muro', door: door(740),
     solids: [floor('a', 0, 800), ceiling, { id: 'w', x: 400, y: 40, w: 30, h: 300, breakable: true }],
     traps: [
       { trigger: { x: 330 }, action: 'notify', text: '📳 Agita el móvil' },
       { trigger: { x: 560 }, action: 'spawnSpikes', at: spikes(610, 30) },
+    ],
+  },
+  {
+    name: 'Escalera', height: 810, spawn: [40, 722], door: doorAt(740, 230),
+    // Nivel vertical: 4 pisos en zigzag, se sube por escalones en los extremos. La cámara te sigue.
+    solids: [
+      { id: 'g', x: 0, y: 750, w: 800, h: 60 }, stepUp('s0', 660, 750),
+      tier('t1', 0, 620, 640), stepUp('s1', 0, 620),
+      tier('t2', 160, 490, 640), stepUp('s2', 660, 490),
+      tier('t3a', 0, 360, 400), tier('t3d', 400, 360, 80), tier('t3b', 480, 360, 160), stepUp('s3', 0, 360),
+      tier('t4', 160, 230, 640),
+    ],
+    // [0] estalactita bajo el piso 3 · [1] pinchos en el piso 2... justo donde aterrizas si caes por el trozo que se abrirá arriba
+    hazards: [hang(580, 380), spikes(340, 60, 475)],
+    traps: [
+      // Piso 2: la estalactita cae cuando estás a 60 px. Corriendo te pilla; frenando, pasa de largo
+      { trigger: { zone: { x: 510, y: 380, w: 200, h: 110 } }, action: 'dropSpikes', index: 0 },
+      // Piso 3, de vuelta a la izquierda: el suelo se abre sobre los pinchos que ya viste abajo
+      { trigger: { zone: { x: 0, y: 250, w: 550, h: 110 } }, action: 'dropFloor', target: 't3d' },
+    ],
+  },
+  {
+    name: 'Ascensor', height: 810, spawn: [40, 722], door: doorAt(740, 230),
+    // Vertical con ascensores: el primero te sube al piso 1 y se para. El segundo no se para:
+    // sigue hacia los pinchos del techo. Hay que bajarse al piso 2 en marcha (saltar ahí también te clava).
+    solids: [
+      { id: 'g', x: 0, y: 750, w: 800, h: 60 },
+      tier('t1', 0, 620, 620), { id: 'l1', x: 620, y: 730, w: 100, h: 20 },
+      { id: 'l2', x: 20, y: 600, w: 140, h: 20 },
+      tier('t2', 160, 490, 640), stepUp('s2', 660, 490),
+      tier('t3', 0, 360, 640), stepUp('s3', 0, 360),
+      tier('t4', 160, 230, 640),
+    ],
+    // Pinchos colgando sobre el 2.º ascensor (la pista) · arriba, una puerta falsa antes de la de verdad
+    hazards: [hang(20, 380, 140), fakeDoor(300, 230)],
+    traps: [
+      { trigger: { ground: true, zone: { x: 620, y: 690, w: 100, h: 50 } }, action: 'moveFloor', target: 'l1', dy: -110, speed: 120 },
+      { trigger: { ground: true, zone: { x: 20, y: 560, w: 140, h: 50 } }, action: 'moveFloor', target: 'l2', dy: -190, speed: 100 },
     ],
   },
   {
@@ -259,9 +340,10 @@ export type Input = { left: boolean; right: boolean; jump: boolean; tilt: number
 export function makeState(level: number) {
   'worklet';
   const L = LEVELS[level];
+  const [x0, y0] = L.spawn ?? SPAWN;
   return {
-    level, deaths: 0, won: false,
-    x: SPAWN[0], y: SPAWN[1], vy: 0, grav: 1, gravT: 0, push: 0,
+    level, deaths: 0, won: false, camY: camFor(L, y0),
+    x: x0, y: y0, vy: 0, grav: 1, gravT: 0, push: 0,
     coyote: 0, buffer: 0, prevJump: false,
     invert: 0, tiltT: 0, swap: false, rot: 0, rotNow: 0, deadT: 0,
     door: { ...L.door },
@@ -292,6 +374,14 @@ function burst(s: State, x: number, y: number, n: number, speed: number, c: numb
 function hit(ax: number, ay: number, aw: number, ah: number, b: Rect) {
   'worklet';
   return ax < b.x + b.w && ax + aw > b.x && ay < b.y + b.h && ay + ah > b.y;
+}
+
+// El bloque invisible aparece soltando polvo: en el reintento ya sabes que ahí hay algo
+function reveal(s: State, b: Solid) {
+  'worklet';
+  if (!b.hidden) return;
+  b.hidden = false;
+  burst(s, b.x + b.w / 2, b.y + b.h, 14, 160, 2);
 }
 
 // Reintenta el nivel conservando lo que sobrevive a la muerte
@@ -355,9 +445,10 @@ export function step(s: State, inp: Input, dt: number) {
   const dx = (dir * SPEED + s.push) * dt;
   s.x += dx;
   for (const b of s.solids) {
-    if (b.falling || !hit(s.x, s.y, PW, PH, b)) continue;
+    // Si ya te solapaba antes de moverte, es un bloque que se mueve (ascensor): lo resuelve el eje Y, no te expulsa de lado
+    if (b.falling || !hit(s.x, s.y, PW, PH, b) || hit(s.x - dx, s.y, PW, PH, b)) continue;
     s.x = dx > 0 ? b.x - PW : b.x + b.w;
-    b.hidden = false;
+    reveal(s, b);
   }
   s.x = Math.max(0, Math.min(W - PW, s.x));
 
@@ -372,7 +463,7 @@ export function step(s: State, inp: Input, dt: number) {
     if (landing) { s.coyote = COYOTE; s.push = b.push ?? 0; grounded = true; }
     s.y = (s.vy > 0) ? b.y - PH : b.y + b.h;
     s.vy = 0;
-    b.hidden = false; // el bloque invisible se revela al chocar
+    reveal(s, b); // el bloque invisible se revela al chocar
   }
 
   if (grounded && s.air) {
@@ -394,6 +485,7 @@ export function step(s: State, inp: Input, dt: number) {
       : 'jumpFrom' in tr ? cx > tr.jumpFrom && s.air && s.vy * s.grav < 0
       : 'landPast' in tr ? cx > tr.landPast && !s.air
       : 'backPast' in tr ? s.rot !== 0 && cx < tr.backPast
+      : 'zone' in tr ? (!tr.ground || !s.air) && cx > tr.zone.x && cx < tr.zone.x + tr.zone.w && s.y + PH / 2 > tr.zone.y && s.y + PH / 2 < tr.zone.y + tr.zone.h
       : Math.abs(cx - (s.door.x + s.door.w / 2)) < tr.nearDoor;
     if (!on) continue;
     s.fired[i] = true;
@@ -409,12 +501,16 @@ export function step(s: State, inp: Input, dt: number) {
       case 'rotate': s.rot = t.deg; break;
       case 'notify': s.notify = t.text; s.notifyN++; break;
       case 'moveSpikes': { const h = s.hazards[t.index]; if (h) h.toX = h.x + t.dx; break; }
-      case 'moveFloor': for (const b of s.solids) if (b.id === t.target) b.toX = b.x + t.dx; break;
+      case 'moveFloor': for (const b of s.solids) if (b.id === t.target) { if (t.dx) b.toX = b.x + t.dx; if (t.dy) b.toY = b.y + t.dy; b.speed = t.speed; } break;
+      case 'pushFloor': for (const b of s.solids) if (b.id === t.target) b.push = t.push; break;
+      case 'dropSpikes': { const h = s.hazards[t.index]; if (h) h.vy = 250; break; } // lenta: corriendo te pilla, frenando la ves pasar
     }
   }
   for (const b of s.solids) {
     if (b.falling) b.y += 700 * dt;
-    if (b.toX !== undefined) b.x = b.x < b.toX ? Math.min(b.toX, b.x + 300 * dt) : Math.max(b.toX, b.x - 300 * dt);
+    const v = (b.speed ?? 300) * dt;
+    if (b.toX !== undefined) b.x = b.x < b.toX ? Math.min(b.toX, b.x + v) : Math.max(b.toX, b.x - v);
+    if (b.toY !== undefined) b.y = b.y < b.toY ? Math.min(b.toY, b.y + v) : Math.max(b.toY, b.y - v);
   }
   for (const h of s.hazards) {
     if (h.vy) h.y += h.vy * dt;
@@ -422,12 +518,16 @@ export function step(s: State, inp: Input, dt: number) {
   }
 
   // Muerte / victoria
-  // H + 100: muere tras salir por abajo de la pantalla, también con la vista subida (LIFT)
-  const dead = s.y > H + 100 || s.y < -PH - 40 || s.hazards.some((k) => hit(s.x, s.y, PW, PH, k));
+  // Cámara vertical (en niveles normales se queda en 0)
+  const L = LEVELS[s.level], LH = L.height ?? H;
+  s.camY += (camFor(L, s.y) - s.camY) * Math.min(1, dt * 5);
+
+  // LH + 100: muere tras salir por abajo del nivel, también con la vista subida (LIFT)
+  const dead = s.y > LH + 100 || s.y < -PH - 40 || s.hazards.some((k) => hit(s.x, s.y, PW, PH, k));
   if (dead) {
     s.deadT = DEATH_PAUSE; s.shakeT = 0.35;
-    burst(s, s.x + PW / 2, Math.max(0, Math.min(H, s.y + PH / 2)), 18, 320, 1);
-    burst(s, s.x + PW / 2, Math.max(0, Math.min(H, s.y + PH / 2)), 8, 220, 0);
+    burst(s, s.x + PW / 2, Math.max(0, Math.min(LH, s.y + PH / 2)), 18, 320, 1);
+    burst(s, s.x + PW / 2, Math.max(0, Math.min(LH, s.y + PH / 2)), 8, 220, 0);
   } else if (hit(s.x, s.y, PW, PH, s.door)) {
     s.won = true; // nivel superado: la app vuelve al mapa
     burst(s, s.door.x + s.door.w / 2, s.door.y + s.door.h / 2, 20, 200, 2);
