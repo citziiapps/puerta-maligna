@@ -121,7 +121,7 @@ export default function Game({ level, carry, onExit, onAttempt, onComplete }: Pr
   const L0 = LEVELS[level];
   const needsSensors = L0.solids.some((b) => b.breakable) || L0.traps.some((t) => t.action === 'tilt');
   useEffect(() => {
-    if (!needsSensors) return;
+    if (!needsSensors || WEB) return; // web: el teclado hace de sensores (expo-sensors no tiene addListener ahí)
     Accelerometer.setUpdateInterval(50);
     const sub = Accelerometer.addListener(({ x, y, z }) => {
       // en horizontal, el eje "y" del móvil es el izquierda/derecha de la pantalla
