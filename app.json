@@ -37,7 +37,8 @@
           "resizeMode": "contain"
         }
       ],
-      "./plugins/with-upload-key.js"
+      "./plugins/with-upload-key.js",
+      "./plugins/with-small-apk.js"
     ]
   }
 }
