@@ -12,6 +12,7 @@ const headers = { apikey: KEY ?? '', Authorization: `Bearer ${KEY}`, 'Content-Ty
 export type Row = { id: string; name: string; levels: number; stars: number; deaths: number; time: number };
 export type Scores = Record<string, { deaths: number; time: number }>;
 export type Saved = { id: string; name: string | null; scores: Scores };
+export const NAME_KEY = 'player.name'; // copia local del nombre (el bueno está en el servidor)
 
 // ponytail: Math.random basta; el secreto solo tiene que ser único e imposible de adivinar a mano
 const uuid = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -40,10 +41,13 @@ const rpc = async <T>(fn: string, body: object): Promise<T> => {
   return res.json();
 };
 
-// Sube todo el progreso; el servidor se queda con lo mejor. name undefined = no lo toca.
+// Sube todo el progreso; el servidor se queda con lo mejor. Sin name, manda el guardado en el móvil
+// (así un nombre puesto sin conexión acaba llegando).
 // ponytail: si no hay red se pierde, pero la siguiente subida lleva todo el progreso y lo recupera
 export async function submitScores(scores: Scores, name?: string) {
-  if (!rankingEnabled || (!name && !Object.keys(scores).length)) return;
+  if (!rankingEnabled) return;
+  name ??= (await AsyncStorage.getItem(NAME_KEY)) ?? undefined;
+  if (!name && !Object.keys(scores).length) return;
   await rpc('submit_scores', { p_name: name ?? null, p_scores: scores }).catch(() => {});
 }
 

@@ -4,6 +4,8 @@ import { Skia, createPicture, type SkCanvas, type SkPaint, type SkPicture } from
 import { H, LEVELS, W, type State } from './engine';
 
 export const P = 2;
+// ponytail: pistas tras la primera muerte (brillo del bloque invisible, puerta falsa sin destellos). Desactivadas por ahora; true para probarlas
+const HINTS = false;
 
 export const C = {
   ink: '#1b1725',
@@ -259,7 +261,7 @@ function door(c: SkCanvas, p: SkPaint, x0: number, y0: number, w: number, h: num
   px(c, p, x + 2, y + 4, w - 4, h - 4, C.wood);
   for (let lx = x + 8; lx < x + w - 2; lx += 8) px(c, p, lx, y + 4, P, h - 4, C.woodDark);
   px(c, p, x + w - 8, snap(y + h * 0.55), P * 2, P * 2, C.gold);
-  if (frame < 0) return; // puerta falsa: sin destellos (la única pista)
+  if (frame < 0) return; // puerta falsa tras morir: sin destellos (la pista)
   // Destellos que parpadean
   if (frame % 60 < 30) {
     px(c, p, x - 8, y + 6, P, P, C.gold);
@@ -303,7 +305,8 @@ export function drawWorld(c: SkCanvas, s: State, ext: number, lift: number) {
 
   for (const hz of s.hazards) {
     const { w, h, down } = hz;
-    if (hz.fake) { door(c, p, hz.x, hz.y, w, h, -1); continue; }
+    // Puerta falsa: idéntica a la buena hasta la primera muerte; luego, sin destellos (la pista)
+    if (hz.fake) { door(c, p, hz.x, hz.y, w, h, HINTS && s.deaths > 0 ? -1 : s.frame); continue; }
     c.save();
     c.translate(snap(hz.x), snap(hz.y)); // se graba en (0,0) y se coloca: vale igual quieto que en movimiento
     if (hz.block) { // techo aplastante: roca con pinchos abajo
@@ -320,8 +323,8 @@ export function drawWorld(c: SkCanvas, s: State, ext: number, lift: number) {
   const defs = LEVELS[s.level].solids;
   for (let i = 0; i < s.solids.length; i++) {
     const b = s.solids[i];
-    if (b.hidden) { // invisible, pero cada poco deja ver un brillo leve
-      if (s.frame % 100 < 5) px(c, p, snap(b.x), snap(b.y), b.w, b.h, C.cream, 0.18);
+    if (b.hidden) { // invisible; tras la primera muerte, cada poco deja ver un brillo leve
+      if (HINTS && s.deaths > 0 && s.frame % 100 < 5) px(c, p, snap(b.x), snap(b.y), b.w, b.h, C.cream, 0.18);
       continue;
     }
     // Se graba en su posición original y, si cae o se desliza, se desplaza: no se redibuja
@@ -338,7 +341,8 @@ export function drawWorld(c: SkCanvas, s: State, ext: number, lift: number) {
     if (b.push) { // cinta: banda gris con marcas que se mueven en la dirección del empuje
       px(c, p, x, snap(b.y), w, P * 3, '#8a8796');
       px(c, p, x, snap(b.y) + P * 3, w, P, '#4b4858');
-      const step = P * 8, off = ((s.frame * Math.sign(b.push) * P) % step + step) % step;
+      // las rayas van a la velocidad real de la cinta: un cambio de sentido o de fuerza se ve al momento
+      const step = P * 8, off = ((snap(s.frame * b.push / 60) % step) + step) % step;
       for (let mx = x + off - step; mx < x + w; mx += step) {
         const l = Math.max(x, mx), r = Math.min(x + w, mx + P * 3);
         if (r > l) px(c, p, l, snap(b.y) + P, r - l, P, '#c9c6d4');

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Canvas, DashPathEffect, Path, Picture, Skia, createPicture } from '@shopify/react-native-skia';
 import { useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-reanimated';
@@ -12,13 +12,14 @@ import { H, LEVELS, W } from './engine';
 import { C, drawBackground, drawGround, drawHero, type HeroFrame } from './art';
 import { FONT, FONT_BOLD } from './ui';
 import { play, sound } from './sfx';
-import { fetchRanking, fetchSaved, rankingEnabled, submitScores, type Row, type Saved } from './ranking';
+import { NAME_KEY, fetchRanking, fetchSaved, rankingEnabled, submitScores, type Row, type Saved } from './ranking';
 
 // ponytail: tres pantallas con un useState; Expo Router cuando haya rutas profundas o enlaces
 type Screen = { name: 'home' } | { name: 'map' } | { name: 'ranking' } | { name: 'game'; level: number };
 // Progreso por nombre de nivel: insertar niveles nuevos no descoloca lo ya superado
 type Progress = Record<string, { deaths: number; time: number }>;
 const PROGRESS_KEY = 'progress.v2';
+const ASKED_KEY = 'name.asked'; // ya se le pidió el nombre y lo saltó: no volver a insistir
 const PENDING_KEY = 'pending.v1'; // intentos empezados y sin terminar: salir al mapa no reinicia las muertes
 const PAGE = 7; // niveles por página del mapa
 const firstPending = (progress: Progress) => LEVELS.findIndex((L) => !progress[L.name]); // -1 = todos
@@ -68,7 +69,8 @@ function Root() {
       } else if (rankingEnabled) {
         // Sin progreso local (app recién instalada o reinstalada): recupera el guardado en el servidor
         // ponytail: si reinstala sin red y juega antes de tener conexión, ya no se recupera; fusionar siempre al arrancar si pasa
-        fetchSaved().then(({ scores }) => {
+        fetchSaved().then(({ scores, name }) => {
+          if (name) AsyncStorage.setItem(NAME_KEY, name); // reinstalación: recupera también el nombre
           if (!Object.keys(scores).length) return;
           setProgress((prev) => {
             const next = { ...scores, ...prev }; // lo jugado mientras cargaba manda
@@ -113,6 +115,25 @@ function Root() {
     });
   }, [savePending]);
 
+  // JUGAR: si hay ranking y aún no tiene nombre (ni lo saltó antes), lo pide en una ventana
+  const [askName, setAskName] = useState(false);
+  const onPlay = async () => {
+    if (rankingEnabled) {
+      const [[, name], [, asked]] = await AsyncStorage.multiGet([NAME_KEY, ASKED_KEY]);
+      // sin copia local, puede que ya tenga nombre en el servidor (instalaciones anteriores)
+      const remote = name || asked ? null : await fetchSaved().then((p) => p.name, () => null);
+      if (remote) AsyncStorage.setItem(NAME_KEY, remote);
+      else if (!name && !asked) return setAskName(true);
+    }
+    setScreen({ name: 'map' });
+  };
+  const onName = (name: string | null) => {
+    setAskName(false);
+    if (name) { AsyncStorage.setItem(NAME_KEY, name); submitScores(progress, name); }
+    else AsyncStorage.setItem(ASKED_KEY, '1'); // puede ponerlo más tarde en RANKING
+    setScreen({ name: 'map' });
+  };
+
   const mapPoints = useMapPoints();
   const justWon = useRef(false); // al salir tras superar el nivel, el mapa abre en la vista del siguiente
 
@@ -122,7 +143,8 @@ function Root() {
       <StatusBar hidden />
       {/* Un solo lienzo de fondo para todas las pantallas: nunca se desmonta */}
       <Scenery screen={screen.name} mapPoints={mapPoints.slice(0, Math.min(PAGE, LEVELS.length - page * PAGE))} />
-      {(fontsLoaded || fontError) && screen.name === 'home' && <Home progress={progress} muted={muted} onMute={toggleMute} onPlay={() => setScreen({ name: 'map' })} onRanking={() => setScreen({ name: 'ranking' })} />}
+      {(fontsLoaded || fontError) && screen.name === 'home' && <Home progress={progress} muted={muted} onMute={toggleMute} onPlay={onPlay} onRanking={() => setScreen({ name: 'ranking' })} />}
+      {askName && <NameModal onDone={onName} />}
       {(fontsLoaded || fontError) && screen.name === 'ranking' && <Ranking progress={progress} onBack={() => setScreen({ name: 'home' })} />}
       {(fontsLoaded || fontError) && screen.name === 'map' && <LevelMap pts={mapPoints} page={page} onPage={setPage} progress={progress} onBack={() => setScreen({ name: 'home' })} onPick={(level) => setScreen({ name: 'game', level })} />}
       {(fontsLoaded || fontError) && screen.name === 'game' && (
@@ -238,6 +260,35 @@ function Home({ progress, muted, onMute, onPlay, onRanking }: { progress: Progre
   );
 }
 
+// Ventana para pedir el nombre del ranking la primera vez que se pulsa JUGAR
+function NameModal({ onDone }: { onDone: (name: string | null) => void }) {
+  const [draft, setDraft] = useState('');
+  const name = draft.trim().slice(0, 16);
+  const ok = () => { if (!name) return; play('click'); onDone(name); };
+  return (
+    <Modal transparent animationType="fade" supportedOrientations={['landscape']} onRequestClose={() => onDone(null)}>
+      <View style={styles.modalBack}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>¿CÓMO TE LLAMAS?</Text>
+          <Text style={styles.modalText}>Tu nombre saldrá en el ranking</Text>
+          <TextInput
+            style={[styles.nameInput, { width: 260, marginTop: 12 }]} value={draft} onChangeText={setDraft} onSubmitEditing={ok}
+            placeholder="Tu nombre" placeholderTextColor={C.rockLight} maxLength={16} autoCorrect={false} autoFocus returnKeyType="done"
+          />
+          <View style={styles.modalRow}>
+            <Pressable style={({ pressed }) => [styles.modalBtn, { backgroundColor: C.rock }, pressed && styles.pressed]} onPress={() => { play('click'); onDone(null); }}>
+              <Text style={styles.modalBtnText}>AHORA NO</Text>
+            </Pressable>
+            <Pressable disabled={!name} style={({ pressed }) => [styles.modalBtn, !name && styles.dim, pressed && styles.pressed]} onPress={ok}>
+              <Text style={styles.modalBtnText}>JUGAR</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 // Ranking general: top 50 y tu nombre (sin nombre no se publica nada)
 function Ranking({ progress, onBack }: { progress: Progress; onBack: () => void }) {
   const ins = useSafeAreaInsets();
@@ -254,6 +305,7 @@ function Ranking({ progress, onBack }: { progress: Progress; onBack: () => void 
     if (!me || !name || name === me.name) return;
     play('click');
     setMe({ ...me, name });
+    AsyncStorage.setItem(NAME_KEY, name);
     await submitScores(progress, name);
     load();
   };
@@ -388,5 +440,12 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4, paddingHorizontal: 6 },
   rowMe: { backgroundColor: C.grass },
   rowText: { color: cream, fontSize: 16, fontFamily: FONT },
+  modalBack: { flex: 1, backgroundColor: 'rgba(27,23,37,0.7)', alignItems: 'center', justifyContent: 'center' },
+  modalCard: { backgroundColor: ink, borderWidth: 4, borderColor: cream, paddingHorizontal: 28, paddingVertical: 18, alignItems: 'center', ...hardShadow(6) },
+  modalTitle: { color: C.gold, fontSize: 28, fontFamily: FONT_BOLD, textShadowColor: '#000', textShadowRadius: 0, textShadowOffset: { width: 2, height: 2 } },
+  modalText: { color: cream, fontSize: 15, fontFamily: FONT, marginTop: 4 },
+  modalRow: { flexDirection: 'row', gap: 14, marginTop: 16 },
+  modalBtn: { backgroundColor: C.grass, borderWidth: 3, borderColor: cream, paddingHorizontal: 18, paddingVertical: 6, ...hardShadow(3) },
+  modalBtnText: { color: cream, fontSize: 18, fontFamily: FONT_BOLD },
   allDone: { position: 'absolute', color: cream, fontSize: 20, fontFamily: FONT_BOLD, backgroundColor: ink, paddingHorizontal: 10 },
 });

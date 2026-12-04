@@ -19,6 +19,10 @@ PRINCIPIOS
    que dejar alguna pista: polvo, sombra o un leve brillo.
 5. Romper el patrón en la 3.ª repetición. Si dos trampas siguen la misma
    lógica, el jugador espera la tercera: ahí es donde hay que fallarle.
+6. (Desactivado por ahora: HINTS en art.ts) Pistas solo después de morir. El primer intento es sorpresa total; desde la
+   primera muerte, la trampa puede delatarse un poco (brillo, puerta sin destellos).
+   Lo que se ve desde el principio (pinchos colgando, pinchos en el piso de abajo)
+   es parte del nivel, no una pista: es lo que hace pensar "debí sospecharlo".
 
 NIVEL POR NIVEL
 ---------------
@@ -27,9 +31,6 @@ NIVEL POR NIVEL
 - Mira arriba: el bloque invisible es la trampa más injusta; la solución
   (subirse encima) no se puede deducir. Que suelte polvo al chocar o tenga
   una sombra en el suelo, así en el reintento entiendes que hay algo ahí.
-- Lluvia de rocas: tres rocas iguales, el jugador aprende "frena y pasa".
-  Que la 2.ª caiga con retraso (castiga al que frena) y la 3.ª antes
-  (castiga al que corre).
 - Cinta traicionera: no tiene ninguna trampa, solo física. Una vez la dominas,
   que la cinta cambie de sentido.
 

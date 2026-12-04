@@ -17,7 +17,7 @@ type Hazard = Rect & { vy?: number; block?: boolean; toX?: number; down?: boolea
 // jumpFrom: se dispara al saltar con el centro del jugador pasada esa x · landPast: al estar en el suelo pasada esa x
 // backPast: con el nivel ya girado, al volver hacia la izquierda por debajo de esa x
 // zone: el centro del jugador entra en ese rectángulo (en niveles verticales, para saber en qué piso estás); ground: solo pisándolo
-type Trigger = { x: number } | { nearDoor: number } | { jumpFrom: number } | { landPast: number } | { backPast: number } | { zone: Rect; ground?: boolean };
+type Trigger = { x: number } | { nearDoor: number } | { jumpFrom: number } | { landPast: number } | { backPast: number } | { zone: Rect; ground?: boolean } | { broken: true }; // broken: al romper el muro agitando
 type Trap = { trigger: Trigger } & (
   | { action: 'dropFloor'; target: string }
   | { action: 'spawnSpikes'; at: Hazard }
@@ -46,6 +46,10 @@ const lowCeiling = (): Solid => ({ id: 'top', x: 0, y: -60, w: W, h: 180 });
 const door = (x: number): Rect => ({ x, y: FLOOR - 40, w: 28, h: 40 });
 const spikes = (x: number, w: number, y = FLOOR - 15): Rect => ({ x, y, w, h: 15 });
 const pit = (x: number, w: number): Rect => ({ x, y: H - 15, w, h: 15 });
+// Roca que cae sobre la zona x..x+100 cuando ya tienes 15 px dentro (centro en x+5). Tarda 0,35 s en llegar a la cabeza:
+// cruzar la zona hacia delante (105 px) tarda 0,48 s, así que corriendo, saltando, a pasitos o parado te aplasta.
+// Retroceder esos 15 px tarda 0,07 s: la única salida es dispararla y volver atrás.
+const rock = (x: number): Trap => ({ trigger: { x: x + 5 }, action: 'spawnSpikes', at: { x, y: -80, w: 100, h: 80, vy: 900, block: true } });
 // Niveles verticales: pisos de 20 de grosor, separados 130 (se sube con escalones de 65; el techo deja saltos casi completos)
 const tier = (id: string, x: number, y: number, w: number, extra?: Partial<Solid>): Solid => ({ id, x, y, w, h: 20, ...extra });
 const stepUp = (id: string, x: number, y: number, w = 140): Solid => ({ id, x, y: y - 65, w, h: 65 });
@@ -181,24 +185,19 @@ export const LEVELS: Level[] = [
     name: 'Mira arriba', door: door(740),
     // Bloque invisible sobre el foso: su base (276) queda a 36 de la cabeza, así que cualquier salto choca
     // y caes al foso. Su parte de arriba (262) se alcanza con un salto completo (sube 86, hacen falta 78).
-    // Sobresale 40 por cada lado del foso (480-680): no se puede rodear saltando, hay que subirse encima.
-    solids: [floor('a', 0, 520), floor('b', 600, 200), { id: 'h', x: 480, y: 262, w: 200, h: 14, hidden: true }],
+    // Centrado sobre el foso, sobresale 60 por cada lado (460-660): no se puede rodear saltando, hay que subirse encima.
+    solids: [floor('a', 0, 520), floor('b', 600, 200), { id: 'h', x: 460, y: 262, w: 200, h: 14, hidden: true }],
     hazards: [pit(520, 80)],
-    // La roca cae al acercarte (centro pasado 290, aún fuera de su zona 310-410), en el suelo o saltando:
-    // seguir adelante te aplasta (cruzar la zona tarda ~0,6 s, la roca ~0,35 s). Solución: frenar, dejarla caer y pasar.
-    traps: [{ trigger: { x: 290 }, action: 'spawnSpikes', at: { x: 310, y: -80, w: 100, h: 80, vy: 900, block: true } }],
+    // La roca cae cuando ya estás debajo (zona 310-410), en el suelo o saltando: seguir adelante o
+    // quedarte quieto te aplasta. Ver "rock" más arriba: la única salida es retroceder.
+    traps: [rock(310)],
   },
   {
     name: 'Lluvia de rocas', door: door(740),
-    // Tres rocas como en "Mira arriba": caen al acercarte (también saltando) y te aplastan si sigues.
-    // Hay que frenar antes de cada una, dejarla caer y pasar.
+    // Tres rocas como en "Mira arriba": caen cuando ya estás debajo. Hay que retroceder ante cada una.
     solids: [floor('a', 0, 800)],
     traps: [
-      { trigger: { x: 160 }, action: 'spawnSpikes', at: { x: 180, y: -80, w: 100, h: 80, vy: 900, block: true } },
-      // La 2.ª sale de más arriba: cae 0,2 s más tarde y castiga al que arranca sin esperar a verla pasar
-      { trigger: { x: 380 }, action: 'spawnSpikes', at: { x: 400, y: -260, w: 100, h: 80, vy: 900, block: true } },
-      // La 3.ª salta antes: castiga al que ya va con prisa
-      { trigger: { x: 560 }, action: 'spawnSpikes', at: { x: 620, y: -80, w: 100, h: 80, vy: 900, block: true } },
+      rock(180), rock(400), rock(620),
     ],
   },
   {
@@ -238,7 +237,8 @@ export const LEVELS: Level[] = [
     hazards: [pit(300, 80), pit(560, 80)],
     traps: [
       { trigger: { x: 120 }, action: 'swapButtons' },
-      { trigger: { x: 450 }, action: 'invertControls', secs: Infinity },
+      // Al aterrizar en el tramo 'b' (desde su inicio, no a mitad); en el aire no salta, para no tirarte al foso
+      { trigger: { landPast: 380 }, action: 'invertControls', secs: Infinity },
       // a medio camino entre el 2.º hueco (acaba en 640) y la puerta (740); salen al pasar el hueco
       { trigger: { x: 640 }, action: 'spawnSpikes', at: spikes(675, 30) },
     ],
@@ -284,19 +284,32 @@ export const LEVELS: Level[] = [
     name: 'Escalera', height: 810, spawn: [40, 722], door: doorAt(740, 230),
     // Nivel vertical: 4 pisos en zigzag, se sube por escalones en los extremos. La cámara te sigue.
     solids: [
-      { id: 'g', x: 0, y: 750, w: 800, h: 60 }, stepUp('s0', 660, 750),
+      { id: 'g', x: 0, y: 750, w: 300, h: 60 }, { id: 'gd', x: 300, y: 750, w: 80, h: 60 }, { id: 'g2', x: 380, y: 750, w: 420, h: 60 },
+      stepUp('s0', 660, 750),
       tier('t1', 0, 620, 640), stepUp('s1', 0, 620),
       tier('t2', 160, 490, 640), stepUp('s2', 660, 490),
       tier('t3a', 0, 360, 400), tier('t3d', 400, 360, 80), tier('t3b', 480, 360, 160), stepUp('s3', 0, 360),
       tier('t4', 160, 230, 640),
+      // Piso 4: muro que solo se rompe agitando (alto: no se puede saltar)
+      { id: 'w', x: 500, y: -100, w: 30, h: 330, breakable: true },
     ],
-    // [0] estalactita bajo el piso 3 · [1] pinchos en el piso 2... justo donde aterrizas si caes por el trozo que se abrirá arriba
-    hazards: [hang(580, 380), spikes(340, 60, 475)],
+    // [0] estalactita bajo el piso 3
+    hazards: [hang(580, 380)],
     traps: [
+      // Suelo: un trozo cae cuando estás a 60 px y te tira fuera del nivel (hay que saltar el hueco)
+      { trigger: { zone: { x: 240, y: 640, w: 100, h: 110 } }, action: 'dropFloor', target: 'gd' },
+      // Piso 1, hacia la izquierda: salen pinchos 60 px por delante
+      { trigger: { zone: { x: 0, y: 510, w: 400, h: 110 } }, action: 'spawnSpikes', at: spikes(300, 30, 605) },
       // Piso 2: la estalactita cae cuando estás a 60 px. Corriendo te pilla; frenando, pasa de largo
       { trigger: { zone: { x: 510, y: 380, w: 200, h: 110 } }, action: 'dropSpikes', index: 0 },
-      // Piso 3, de vuelta a la izquierda: el suelo se abre sobre los pinchos que ya viste abajo
+      // Piso 3, de vuelta a la izquierda: el suelo se abre y salen pinchos justo debajo, en el piso 2
+      // (330-480: bajo el hueco 400-480 y hasta donde aterrizas si caes andando, que sigues avanzando)
       { trigger: { zone: { x: 0, y: 250, w: 550, h: 110 } }, action: 'dropFloor', target: 't3d' },
+      { trigger: { zone: { x: 0, y: 250, w: 550, h: 110 } }, action: 'spawnSpikes', at: spikes(330, 150, 475) },
+      // Piso 4: al romper el muro salen pinchos pegados a él. Si agitas pegado al muro, mueres:
+      // hay que retroceder, agitar y luego saltar los pinchos
+      { trigger: { zone: { x: 400, y: 130, w: 100, h: 100 } }, action: 'notify', text: '📳 Agita el móvil' },
+      { trigger: { broken: true }, action: 'spawnSpikes', at: spikes(465, 35, 215) },
     ],
   },
   {
@@ -305,26 +318,43 @@ export const LEVELS: Level[] = [
     // sigue hacia los pinchos del techo. Hay que bajarse al piso 2 en marcha (saltar ahí también te clava).
     solids: [
       { id: 'g', x: 0, y: 750, w: 800, h: 60 },
-      tier('t1', 0, 620, 620), { id: 'l1', x: 620, y: 730, w: 100, h: 20 },
-      { id: 'l2', x: 20, y: 600, w: 140, h: 20 },
-      tier('t2', 160, 490, 640), stepUp('s2', 660, 490),
+      tier('t1', 160, 620, 460), { id: 'l1', x: 620, y: 730, w: 100, h: 20 },
+      // 2.º ascensor, a ras del piso 1 (se entra andando). El pilar bajo el borde del piso 2 evita meterse
+      // bajo el saliente: subiendo empujado a la derecha, te apoyas en él y pasas al piso 2 en cuanto lo superas
+      { id: 'l2', x: 0, y: 620, w: 160, h: 20 }, { id: 'p', x: 160, y: 490, w: 12, h: 98 },
+      // piso 2 en tres tramos: el del medio (t2b) se vuelve cinta
+      tier('t2a', 160, 490, 140), tier('t2b', 300, 490, 260), tier('t2c', 560, 490, 240), stepUp('s2', 660, 490),
       tier('t3', 0, 360, 640), stepUp('s3', 0, 360),
       tier('t4', 160, 230, 640),
     ],
-    // Pinchos colgando sobre el 2.º ascensor (la pista) · arriba, una puerta falsa antes de la de verdad
-    hazards: [hang(20, 380, 140), fakeDoor(300, 230)],
+    // [0] pinchos colgando sobre el 2.º ascensor (la pista) · [1] puerta falsa antes de la de verdad
+    // [2] estalactita en el suelo de inicio
+    hazards: [hang(0, 380, 160), fakeDoor(300, 230), hang(400, 640)],
     traps: [
+      // Suelo: la estalactita cae cuando estás a 60 px (frena y déjala pasar)
+      { trigger: { zone: { x: 330, y: 640, w: 200, h: 110 } }, action: 'dropSpikes', index: 2 },
       { trigger: { ground: true, zone: { x: 620, y: 690, w: 100, h: 50 } }, action: 'moveFloor', target: 'l1', dy: -110, speed: 120 },
-      { trigger: { ground: true, zone: { x: 20, y: 560, w: 140, h: 50 } }, action: 'moveFloor', target: 'l2', dy: -190, speed: 100 },
+      // 2.º ascensor, rapidísimo: solo se salva quien sube empujando a la derecha (contra el pilar) y pasa al piso 2 en cuanto lo supera
+      { trigger: { ground: true, zone: { x: 0, y: 560, w: 130, h: 60 } }, action: 'moveFloor', target: 'l2', dy: -210, speed: 600 },
+      // Piso 2: el tramo del medio se vuelve cinta y, a la vez, salen pinchos pegados a su final (no se ven antes).
+      // La cinta te lanza contra ellos: solo se pasan saltando
+      { trigger: { zone: { x: 330, y: 380, w: 230, h: 110 } }, action: 'pushFloor', target: 't2b', push: 300 },
+      { trigger: { zone: { x: 330, y: 380, w: 230, h: 110 } }, action: 'spawnSpikes', at: spikes(560, 30, 475) },
+      // Piso 3: al llegar se invierten los controles para la subida final (y arriba sigue la puerta falsa)
+      { trigger: { ground: true, zone: { x: 0, y: 260, w: 600, h: 110 } }, action: 'invertControls', secs: Infinity },
     ],
   },
   {
     name: 'Desconfía', door: door(740),
     // Tras girar, la puerta huye al otro extremo (x 20) y la vuelta está llena de trampas:
     // pinchos fijos en 560 (ya saltados a la ida), el suelo 'b' cae bajo tus pies y salen pinchos en 170.
+    // Al inicio: los controles se invierten para el resto del nivel (ida y vuelta) y enseguida cae una roca
+    // que solo se esquiva retrocediendo (o sea, pulsando hacia delante).
     solids: [floor('a', 0, 300), floor('b', 300, 100), floor('c', 400, 400)],
     hazards: [spikes(560, 30)],
     traps: [
+      { trigger: { x: 60 }, action: 'invertControls', secs: Infinity },
+      rock(160),
       { trigger: { x: 450 }, action: 'rotate', deg: 180 },
       { trigger: { nearDoor: 50 }, action: 'moveDoor', dx: -720 },
       // a la vuelta: si pisas 'b' andando se cae contigo (hay que saltarlo desde 'c')
@@ -485,6 +515,7 @@ export function step(s: State, inp: Input, dt: number) {
       : 'jumpFrom' in tr ? cx > tr.jumpFrom && s.air && s.vy * s.grav < 0
       : 'landPast' in tr ? cx > tr.landPast && !s.air
       : 'backPast' in tr ? s.rot !== 0 && cx < tr.backPast
+      : 'broken' in tr ? s.solids.some((b) => b.breakable && b.falling)
       : 'zone' in tr ? (!tr.ground || !s.air) && cx > tr.zone.x && cx < tr.zone.x + tr.zone.w && s.y + PH / 2 > tr.zone.y && s.y + PH / 2 < tr.zone.y + tr.zone.h
       : Math.abs(cx - (s.door.x + s.door.w / 2)) < tr.nearDoor;
     if (!on) continue;

@@ -36,22 +36,26 @@ let x0 = s.x;
 run(s, R, 0.3);
 assert.ok(s.x < x0, 'derecha debería ir a la izquierda');
 
-// Techo aplastante: cae cuando ya estás debajo; si frenas ahí, te aplasta
-s = makeState(lvl('Mira arriba'));
-run(s, R, 1.4);
-run(s, I(), 0.5);
-assert.ok(s.deaths >= 1 || s.deadT > 0, 'el techo debería aplastar');
-
-// Rocas: saltando por encima ya no se esquivan; frenando y esperando, sí
-s = makeState(lvl('Lluvia de rocas'));
-run(s, R, 0.5); run(s, I({ right: true, jump: true }), 0.8);
-assert.ok(s.deaths >= 1 || s.deadT > 0, 'saltar la roca debería aplastarte');
-s = makeState(lvl('Lluvia de rocas'));
-for (let f = 0; f < 1200 && !s.won && s.deaths === 0; f++) {
-  const near = s.hazards.some((h) => h.block && h.y < 400); // roca cayendo: espera
-  step(s, I({ right: !near }), 1 / 60);
+// Rocas: cuando caen ya estás debajo. Corriendo, saltando, a pasitos o parado te aplastan; solo se salva retrocediendo
+const rockRun = (name, mode) => {
+  const st = makeState(lvl(name));
+  for (let f = 0; f < 1500 && !st.won && st.deadT <= 0; f++) {
+    const falling = st.hazards.find((h) => h.block && h.y < 400);
+    const under = falling && st.x + 20 > falling.x && st.x < falling.x + falling.w;
+    const inp = !falling ? I({ right: true })
+      : mode === 'back' ? I({ left: under, right: false }) // dispararla y volver atrás
+      : mode === 'run' ? I({ right: true })
+      : mode === 'jump' ? I({ right: true, jump: true })
+      : mode === 'steps' ? I({ right: f % 20 < 4 }) // pasitos
+      : I(); // parado
+    step(st, inp, 1 / 60);
+  }
+  return st;
+};
+for (const name of ['Mira arriba', 'Lluvia de rocas']) {
+  for (const mode of ['run', 'jump', 'steps', 'stop']) assert.ok(rockRun(name, mode).deadT > 0, `${name}: ${mode} debería aplastarte`);
 }
-assert.ok(s.won && s.deaths === 0, 'frenando ante cada roca se pasa');
+{ const st = rockRun('Lluvia de rocas', 'back'); assert.ok(st.won && st.deaths === 0, 'retrocediendo ante cada roca se pasa'); }
 
 // Gravedad invertida: subes hasta el techo y cruzas los pinchos
 s = makeState(lvl('Al revés'));
@@ -92,7 +96,7 @@ assert.equal(s.breaks, 1, 'el muro se rompe una sola vez');
 
 // Desconfía: el nivel gira; tras morir, el reintento es idéntico (mismos pinchos)
 s = makeState(lvl('Desconfía'));
-run(s, R, 2.2);
+s.x = 445; run(s, I(), 1.2); // pasado el inicio (inversión y roca): gira al llegar a 450
 assert.equal(s.rot, 180, 'el nivel debería girar');
 const fresh = JSON.stringify(makeState(lvl('Desconfía')).hazards);
 s.x = 560; run(s, I(), 1); // muere en los pinchos fijos
@@ -157,28 +161,41 @@ LEVELS.forEach((L, i) => {
   assert.ok(ok, `nivel ${i + 1} (${L.name}) no se pudo superar sin morir`);
 });
 
-// Desconfía: ida (saltando los pinchos de 560), la puerta huye a x 20, y vuelta saltando
-// los pinchos fijos, el suelo 'b' que cae y los pinchos que salen en 170
+// Desconfía: ida (controles invertidos al inicio: el jugador pulsa al revés; roca: retrocede; salta los pinchos de 560),
+// la puerta huye a x 20, y vuelta saltando los pinchos fijos, el suelo 'b' que cae y los pinchos que salen en 170
+const flip = (st, i) => (st.invert > 0 ? { ...i, left: i.right, right: i.left } : i); // el jugador pulsa al revés
+const desconfiaIda = (st, x) => {
+  const k = st.hazards.find((h) => h.block && h.y < 400), under = k && x + 20 > k.x && x < k.x + k.w;
+  return k ? I({ left: under }) : I({ right: true, jump: x + 20 >= 535 && x < 595 });
+};
 {
   const st = makeState(lvl('Desconfía'));
   let back = false;
   for (let f = 0; f < 1200 && st.deadT <= 0 && !st.won; f++) {
     if (st.door.x < 100) back = true;
     const x = st.x;
-    step(st, back
+    step(st, flip(st, back
       ? I({ left: true, jump: (x <= 605 && x > 540) || (x <= 420 && x > 330) || (x <= 240 && x > 150) })
-      : I({ right: true, jump: x + 20 >= 535 && x < 595 }), 1 / 60);
+      : desconfiaIda(st, x)), 1 / 60);
   }
   assert.ok(st.won && st.deaths === 0, 'Desconfía debería poder superarse sin morir');
+  assert.ok(st.invert > 0, 'Desconfía: los controles siguen invertidos hasta el final');
   // y volver andando sin saltar el suelo 'b' te mata
   const st2 = makeState(lvl('Desconfía'));
   back = false;
   for (let f = 0; f < 1200 && st2.deadT <= 0 && !st2.won; f++) {
     if (st2.door.x < 100) back = true;
     const x = st2.x;
-    step(st2, back ? I({ left: true, jump: x <= 605 && x > 540 }) : I({ right: true, jump: x + 20 >= 535 && x < 595 }), 1 / 60);
+    step(st2, flip(st2, back ? I({ left: true, jump: x <= 605 && x > 540 }) : desconfiaIda(st2, x)), 1 / 60);
   }
   assert.ok(st2.deadT > 0, 'el suelo que cae a la vuelta debería matar');
+  // al inicio, quien no se adapta a la inversión (sigue pulsando derecha para ir adelante) no puede retroceder ante la roca
+  const st3 = makeState(lvl('Desconfía'));
+  for (let f = 0; f < 300 && st3.deadT <= 0; f++) {
+    const k = st3.hazards.find((h) => h.block && h.y < 400);
+    step(st3, k ? I({ left: true }) : I({ right: st3.invert <= 0, left: st3.invert > 0 }), 1 / 60);
+  }
+  assert.ok(st3.deadT > 0 && st3.x < 300, 'Desconfía: retroceder sin tener en cuenta la inversión te deja bajo la roca');
 }
 
 // Nivel 3: la inversión no se deshace sola; al morir se reinicia
@@ -210,48 +227,67 @@ const climb = (m, key, x, toRight) => {
 };
 const escalera = (opts = {}) => (st, m, feet, x) => {
   if (st.air) return;
-  if (near(feet, 750)) return I({ right: true, jump: x + 20 >= 630 });
+  if (near(feet, 230)) { // piso 4: llega al muro, retrocede, agita y salta los pinchos
+    if (x + 20 >= 498) m.wall = 1;
+    if (!m.wall) return I({ right: true });
+    if (opts.shakeAtWall) return I({ shake: true });
+    if (!st.solids.find((b) => b.id === 'w').falling) return x > 420 ? I({ left: true }) : I({ shake: true });
+    return I({ right: true, jump: x + 20 >= 440 && x < 460 });
+  }
+  if (near(feet, 750)) return I({ right: true, jump: (!opts.noFloorJump && x + 20 >= 290 && x < 300) || x + 20 >= 630 });
   if (near(feet, 685)) return climb(m, 's0', x, false);
-  if (near(feet, 620)) return I({ left: true, jump: x <= 170 });
+  if (near(feet, 620)) return I({ left: true, jump: (!opts.noT1Jump && x <= 345 && x > 330) || x <= 170 });
   if (near(feet, 555)) return climb(m, 's1', x, true);
   if (near(feet, 490)) {
     const k = st.hazards[0], wait = !opts.noWait && x > 490 && k.vy && k.y < 510; // estalactita cayendo: espera
-    return I({ right: !wait, jump: (x + 20 >= 325 && x < 340) || x + 20 >= 630 });
+    return I({ right: !wait, jump: x + 20 >= 630 });
   }
   if (near(feet, 425)) return climb(m, 's2', x, false);
   if (near(feet, 360)) return I({ left: true, jump: (!opts.noGapJump && x <= 482 && x > 460) || x <= 170 });
   if (near(feet, 295)) return climb(m, 's3', x, true);
-  if (near(feet, 230)) return I({ right: true });
 };
 s = drive('Escalera', escalera());
 assert.ok(s.won && s.deaths === 0, 'Escalera debería poder superarse sin morir');
 assert.ok(s.camY < 1, 'arriba del todo, la cámara está en lo alto del nivel');
+assert.equal(s.notifyN, 1, 'Escalera: avisa de agitar el móvil junto al muro');
 assert.ok(makeState(lvl('Escalera')).camY > 200, 'al empezar, la cámara mira el piso de abajo');
 s = drive('Escalera', escalera({ noWait: true }));
 assert.ok(s.deadT > 0 && s.y > 400 && s.y < 500, 'Escalera: sin esperar, la estalactita te pilla en el piso 2');
+s = drive('Escalera', escalera({ noFloorJump: true }));
+assert.ok(s.deadT > 0 && s.y > 750, 'Escalera: sin saltar, el suelo que cae te tira fuera');
+s = drive('Escalera', escalera({ noT1Jump: true }));
+assert.ok(s.deadT > 0 && Math.abs(s.y + 28 - 620) < 30, 'Escalera: los pinchos del piso 1 matan');
+s = drive('Escalera', escalera({ shakeAtWall: true }));
+assert.ok(s.deadT > 0 && s.y < 230, 'Escalera: agitar pegado al muro te deja sobre los pinchos');
 s = drive('Escalera', escalera({ noGapJump: true }));
 assert.ok(s.deadT > 0 && s.y > 400, 'Escalera: sin saltar el suelo que se abre, caes en los pinchos del piso 2');
 
-const ascensor = (opts = {}) => (st, m, feet, x) => {
+// con los controles invertidos, el jugador (y el bot) pulsa al revés
+const inverted = (pol) => (st, ...a) => { const i = pol(st, ...a); return i && st.invert > 0 ? { ...i, left: i.right, right: i.left } : i; };
+const ascensor = (opts = {}) => inverted((st, m, feet, x) => {
   const l2 = st.solids.find((b) => b.id === 'l2');
-  if (st.air && m.toL2) return I({ left: x > 90 });
   if (st.air && feet > 620 && x >= 630) return I({ jump: true }); // sobre el ascensor 1: deja de avanzar
   if (st.air) return;
-  m.toL2 = false;
-  if (x < 160 && near(feet, l2.y)) return I({ right: !opts.stay && l2.y <= 488 }); // en el ascensor 2: bájate en marcha
-  if (near(feet, 750)) return I({ right: true, jump: x + 20 >= 600 });
+  // en el ascensor 2: sube empujando hacia el piso 2 desde el borde; en cuanto lo pasa, te subes
+  if (x < 160 && Math.abs(feet - l2.y) < 14) return l2.y > 619 ? I({ left: true }) : I({ right: !opts.stay }); // sube ~10 px por fotograma
+  if (near(feet, 750)) { const k = st.hazards[2]; return I({ right: !(opts.noWait ? false : x > 310 && k.vy && k.y < 760), jump: x + 20 >= 600 }); }
   if (feet > 620 && x >= 600) return I(); // en el ascensor 1
-  if (near(feet, 620)) { m.toL2 = x <= 175; return I({ left: true, jump: m.toL2 }); }
-  if (near(feet, 490)) return I({ right: true, jump: x + 20 >= 630 });
+  if (near(feet, 620) && x >= 160) return I({ left: true });
+  if (near(feet, 490)) return I({ right: true, jump: (!opts.noBeltJump && x + 20 >= 538 && x < 560) || (x + 20 >= 630 && st.frame % 4 < 2) /* suelta y vuelve a pulsar */ });
   if (near(feet, 425)) return climb(m, 's2', x, false);
   if (near(feet, 360)) return I({ left: true, jump: x <= 170 });
   if (near(feet, 295)) return climb(m, 's3', x, true);
   if (near(feet, 230)) return I({ right: true, jump: !opts.noHop && x + 20 >= 270 && x < 300 });
-};
+});
 s = drive('Ascensor', ascensor());
 assert.ok(s.won && s.deaths === 0, 'Ascensor debería poder superarse sin morir');
+assert.ok(s.invert > 0, 'Ascensor: los controles quedan invertidos en la subida final');
 s = drive('Ascensor', ascensor({ stay: true }));
 assert.ok(s.deadT > 0 && s.x < 160, 'Ascensor: quedarse en el 2.º ascensor te clava en los pinchos');
+s = drive('Ascensor', ascensor({ noWait: true }));
+assert.ok(s.deadT > 0 && s.y > 640, 'Ascensor: sin frenar, la estalactita del suelo te pilla');
+s = drive('Ascensor', ascensor({ noBeltJump: true }));
+assert.ok(s.deadT > 0 && Math.abs(s.y + 28 - 490) < 20, 'Ascensor: la cinta te lanza a los pinchos del piso 2');
 s = drive('Ascensor', ascensor({ noHop: true }));
 assert.ok(s.deadT > 0 && Math.abs(s.x - 300) < 30, 'Ascensor: la puerta falsa mata');
 
@@ -267,7 +303,7 @@ assert.equal(s.solids.find((b) => b.id === 'b').push, 300, 'la cinta debería in
 
 // Mira arriba: el bloque invisible suelta polvo al aparecer
 s = makeState(lvl('Mira arriba'));
-s.x = 490; s.y = 280; s.vy = -500;
+s.x = 470; s.y = 280; s.vy = -500;
 step(s, I(), 1 / 60); step(s, I(), 1 / 60);
 assert.ok(!s.solids.find((b) => b.id === 'h').hidden && s.parts.some((p) => p.c === 2), 'el bloque invisible debería soltar polvo');
 
