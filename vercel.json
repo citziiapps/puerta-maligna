@@ -1,0 +1,6 @@
+{
+  "buildCommand": "npx setup-skia-web public && npx expo export -p web",
+  "outputDirectory": "dist",
+  "framework": null,
+  "headers": [{ "source": "/(.*)\\.wasm", "headers": [{ "key": "Content-Type", "value": "application/wasm" }] }]
+}

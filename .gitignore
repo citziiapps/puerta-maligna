@@ -43,3 +43,8 @@ yarn-error.*
 # graphify (grafo local, no se versiona)
 graphify-out/
 .env
+
+# Skia web: se copia en el build (npx setup-skia-web public)
+public/canvaskit.wasm
+.vercel
+.env*

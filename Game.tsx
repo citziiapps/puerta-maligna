@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { GestureResponderEvent, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { GestureResponderEvent, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Canvas, Picture, createPicture } from '@shopify/react-native-skia';
 import { useAnimatedReaction, useDerivedValue, useFrameCallback, useSharedValue } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -14,6 +14,7 @@ import type { SoundName } from './synth';
 
 const TAUNTS = ['¿En serio?', 'Eso dolió', 'Casi… no', 'El suelo te odia', 'Prueba a no morir', 'Otra vez no', 'Lo viste venir', '¡Sorpresa!', 'No te fíes'];
 // ponytail: calibra estos dos si inclinar o agitar no responde bien en tu móvil
+const WEB = Platform.OS === 'web';
 const TILT_SIGN = 1; // -1 si inclinar va al revés
 const SHAKE_G = 2.2; // fuerza (en g) para contar como "agitar"
 
@@ -74,7 +75,7 @@ export default function Game({ level, carry, onExit, onAttempt, onComplete }: Pr
     }
     if (cur[4] > last[4]) {
       sfx.push('notify');
-      setBanner(notify);
+      setBanner(WEB ? notify.replace('📳 Agita el móvil', '⌨️ Pulsa S para agitar') : notify);
       setTimeout(() => setBanner(''), 2500);
     } else if (cur[3] > last[3]) {
       sfx.push('trap');
@@ -131,6 +132,32 @@ export default function Game({ level, carry, onExit, onAttempt, onComplete }: Pr
     });
     return () => sub.remove();
   }, [input, needsSensors]);
+
+  // Web: teclado. ← → / A D andar, ↑ / W / espacio saltar, S agitar; ← → también inclinan.
+  useEffect(() => {
+    if (!WEB) return;
+    const keys = new Set<string>();
+    const has = (...codes: string[]) => codes.some((c) => keys.has(c));
+    const sync = () => {
+      const l = has('ArrowLeft', 'KeyA'), r = has('ArrowRight', 'KeyD');
+      Object.assign(inputRef.current, {
+        left: hud.swap ? r : l, right: hud.swap ? l : r, // con los controles cambiados, igual que en táctil
+        jump: has('ArrowUp', 'KeyW', 'Space'), shake: has('KeyS'), tilt: (r ? 1 : 0) - (l ? 1 : 0),
+      });
+      input.set({ ...inputRef.current });
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault(); // que no haga scroll
+      if (e.repeat) return;
+      keys.add(e.code); sync();
+    };
+    const up = (e: KeyboardEvent) => { keys.delete(e.code); sync(); };
+    const blur = () => { keys.clear(); sync(); }; // al cambiar de pestaña no se queda una tecla pulsada
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
+  }, [input, hud.swap]);
 
   // El mundo se escala para caber entero; el fondo (en App) cubre toda la pantalla
   const lift = LIFT;
@@ -189,7 +216,7 @@ export default function Game({ level, carry, onExit, onAttempt, onComplete }: Pr
         <View style={styles.pill}><Text style={styles.pillText}>{level + 1}. {L.name}</Text></View>
         <View style={{ flex: 1 }} />
         {hud.invert && <View style={[styles.pill, styles.alert]}><Text style={styles.pillText}>⇄ invertido</Text></View>}
-        {hud.tilt && <View style={[styles.pill, styles.alert]}><Text style={styles.pillText}>📱 inclina</Text></View>}
+        {hud.tilt && <View style={[styles.pill, styles.alert]}><Text style={styles.pillText}>{WEB ? '⇄ inclina con ← →' : '📱 inclina'}</Text></View>}
         <View style={[styles.pill, styles.fixed, { width: 76 }]}><Text style={styles.pillText}>💀 {hud.deaths}</Text></View>
         <Timer stopped={hud.won} from={carry?.time ?? 0} />
       </View>

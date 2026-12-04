@@ -1,4 +1,5 @@
 // Reproducción de los sonidos de synth.ts con la Web Audio API nativa.
+import { Platform } from 'react-native';
 import type { AudioBuffer, AudioContext } from 'react-native-audio-api';
 import { SOUNDS, render, type SoundName } from './synth';
 
@@ -12,8 +13,10 @@ export function play(name: SoundName) {
   try {
     // Se carga al primer sonido: si el módulo nativo falta (Expo Go, build vieja) el juego sigue mudo
     if (!ctx) {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { AudioContext: Ctx } = require('react-native-audio-api') as typeof import('react-native-audio-api');
+      // En web, el AudioContext del navegador tiene la misma API
+      const Ctx: typeof import('react-native-audio-api').AudioContext = Platform.OS === 'web'
+        ? (globalThis as any).AudioContext
+        : require('react-native-audio-api').AudioContext; // eslint-disable-line @typescript-eslint/no-require-imports
       ctx = new Ctx();
     }
     let buf = cache[name];
