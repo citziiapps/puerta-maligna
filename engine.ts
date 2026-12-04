@@ -26,7 +26,6 @@ type Trap = { trigger: Trigger } & (
   | { action: 'tilt'; secs: number }
   | { action: 'rotate'; deg: number }
   | { action: 'notify'; text: string } // notificación falsa
-  | { action: 'spikeAtLastDeath' } // el nivel recuerda dónde moriste
   | { action: 'moveSpikes'; index: number; dx: number } // los pinchos se apartan... hacia donde caes
   | { action: 'moveFloor'; target: string; dx: number } // un trozo de suelo se desliza (el hueco cambia de sitio)
 );
@@ -40,11 +39,7 @@ const ceiling: Solid = { id: 'top', x: 0, y: 0, w: W, h: 40 };
 // techo bajo (base en 120): con la vista subida sigue visible bajo el marcador
 const lowCeiling = (): Solid => ({ id: 'top', x: 0, y: -60, w: W, h: 180 });
 const door = (x: number): Rect => ({ x, y: FLOOR - 40, w: 28, h: 40 });
-function spikes(x: number, w: number, y?: number): Rect {
-  'worklet'; // step() la llama en el hilo de UI (spikeAtLastDeath)
-  // FLOOR en el cuerpo, no como valor por defecto: el plugin de worklets no captura constantes de los parámetros
-  return { x, y: y ?? FLOOR - 15, w, h: 15 };
-}
+const spikes = (x: number, w: number, y = FLOOR - 15): Rect => ({ x, y, w, h: 15 });
 const pit = (x: number, w: number): Rect => ({ x, y: H - 15, w, h: 15 });
 
 export const LEVELS: Level[] = [
@@ -160,19 +155,19 @@ export const LEVELS: Level[] = [
     // Sobresale 40 por cada lado del foso (480-680): no se puede rodear saltando, hay que subirse encima.
     solids: [floor('a', 0, 520), floor('b', 600, 200), { id: 'h', x: 480, y: 262, w: 200, h: 14, hidden: true }],
     hazards: [pit(520, 80)],
-    // La roca cae al PISAR pasado 320: andando o corriendo te aplasta (corriendo no sales de 310-410 a tiempo).
-    // Solución: saltar la zona desde antes (x 260-300) y aterrizar pasado 410: cae detrás de ti.
-    traps: [{ trigger: { landPast: 320 }, action: 'spawnSpikes', at: { x: 310, y: -80, w: 100, h: 80, vy: 900, block: true } }],
+    // La roca cae al acercarte (centro pasado 290, aún fuera de su zona 310-410), en el suelo o saltando:
+    // seguir adelante te aplasta (cruzar la zona tarda ~0,6 s, la roca ~0,35 s). Solución: frenar, dejarla caer y pasar.
+    traps: [{ trigger: { x: 290 }, action: 'spawnSpikes', at: { x: 310, y: -80, w: 100, h: 80, vy: 900, block: true } }],
   },
   {
     name: 'Lluvia de rocas', door: door(740),
-    // Tres rocas como en "Mira arriba": caen al PISAR su zona y te aplastan andando o corriendo.
-    // Hay que saltar cada zona desde unos 10-50 px antes de la roca y aterrizar pasada: cae detrás.
+    // Tres rocas como en "Mira arriba": caen al acercarte (también saltando) y te aplastan si sigues.
+    // Hay que frenar antes de cada una, dejarla caer y pasar.
     solids: [floor('a', 0, 800)],
     traps: [
-      { trigger: { landPast: 190 }, action: 'spawnSpikes', at: { x: 180, y: -80, w: 100, h: 80, vy: 900, block: true } },
-      { trigger: { landPast: 410 }, action: 'spawnSpikes', at: { x: 400, y: -80, w: 100, h: 80, vy: 900, block: true } },
-      { trigger: { landPast: 630 }, action: 'spawnSpikes', at: { x: 620, y: -80, w: 100, h: 80, vy: 900, block: true } },
+      { trigger: { x: 160 }, action: 'spawnSpikes', at: { x: 180, y: -80, w: 100, h: 80, vy: 900, block: true } },
+      { trigger: { x: 380 }, action: 'spawnSpikes', at: { x: 400, y: -80, w: 100, h: 80, vy: 900, block: true } },
+      { trigger: { x: 600 }, action: 'spawnSpikes', at: { x: 620, y: -80, w: 100, h: 80, vy: 900, block: true } },
     ],
   },
   {
@@ -249,7 +244,6 @@ export const LEVELS: Level[] = [
     solids: [floor('a', 0, 300), floor('b', 300, 100), floor('c', 400, 400)],
     hazards: [spikes(560, 30)],
     traps: [
-      { trigger: { x: 60 }, action: 'spikeAtLastDeath' },
       { trigger: { x: 450 }, action: 'rotate', deg: 180 },
       { trigger: { nearDoor: 50 }, action: 'moveDoor', dx: -720 },
       // a la vuelta: si pisas 'b' andando se cae contigo (hay que saltarlo desde 'c')
@@ -274,7 +268,7 @@ export function makeState(level: number) {
     solids: L.solids.map((s) => ({ ...s })),
     hazards: (L.hazards ?? []).map((h) => ({ ...h })) as Hazard[],
     fired: L.traps.map(() => false),
-    frame: 0, trail: [] as number[], ghost: [] as number[], lastDeathX: -1,
+    frame: 0, trail: [] as number[], ghost: [] as number[],
     trapsFired: 0, notify: '', notifyN: 0,
     // Animación y efectos
     facing: 1, walk: 0, moving: false, squash: 0, air: false, shakeT: 0, time: 0,
@@ -306,7 +300,7 @@ function retry(s: State) {
   const keep = {
     deaths: s.deaths, trapsFired: s.trapsFired, notify: s.notify, notifyN: s.notifyN, rotNow: s.rotNow,
     jumps: s.jumps, lands: s.lands, breaks: s.breaks, flips: s.flips, time: s.time, parts: s.parts,
-    ghost: s.trail, lastDeathX: s.lastDeathX,
+    ghost: s.trail,
   };
   Object.assign(s, makeState(s.level), keep);
 }
@@ -402,7 +396,6 @@ export function step(s: State, inp: Input, dt: number) {
       : 'backPast' in tr ? s.rot !== 0 && cx < tr.backPast
       : Math.abs(cx - (s.door.x + s.door.w / 2)) < tr.nearDoor;
     if (!on) continue;
-    if (t.action === 'spikeAtLastDeath' && s.lastDeathX < 0) continue; // sin muerte previa no hace nada: que no suene
     s.fired[i] = true;
     s.trapsFired++;
     switch (t.action) {
@@ -417,7 +410,6 @@ export function step(s: State, inp: Input, dt: number) {
       case 'notify': s.notify = t.text; s.notifyN++; break;
       case 'moveSpikes': { const h = s.hazards[t.index]; if (h) h.toX = h.x + t.dx; break; }
       case 'moveFloor': for (const b of s.solids) if (b.id === t.target) b.toX = b.x + t.dx; break;
-      case 'spikeAtLastDeath': if (s.lastDeathX >= 0) s.hazards.push(spikes(s.lastDeathX - 5, 30)); break;
     }
   }
   for (const b of s.solids) {
@@ -433,7 +425,7 @@ export function step(s: State, inp: Input, dt: number) {
   // H + 100: muere tras salir por abajo de la pantalla, también con la vista subida (LIFT)
   const dead = s.y > H + 100 || s.y < -PH - 40 || s.hazards.some((k) => hit(s.x, s.y, PW, PH, k));
   if (dead) {
-    s.deadT = DEATH_PAUSE; s.lastDeathX = s.x; s.shakeT = 0.35;
+    s.deadT = DEATH_PAUSE; s.shakeT = 0.35;
     burst(s, s.x + PW / 2, Math.max(0, Math.min(H, s.y + PH / 2)), 18, 320, 1);
     burst(s, s.x + PW / 2, Math.max(0, Math.min(H, s.y + PH / 2)), 8, 220, 0);
   } else if (hit(s.x, s.y, PW, PH, s.door)) {

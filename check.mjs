@@ -42,6 +42,17 @@ run(s, R, 1.4);
 run(s, I(), 0.5);
 assert.ok(s.deaths >= 1 || s.deadT > 0, 'el techo debería aplastar');
 
+// Rocas: saltando por encima ya no se esquivan; frenando y esperando, sí
+s = makeState(lvl('Lluvia de rocas'));
+run(s, R, 0.5); run(s, I({ right: true, jump: true }), 0.8);
+assert.ok(s.deaths >= 1 || s.deadT > 0, 'saltar la roca debería aplastarte');
+s = makeState(lvl('Lluvia de rocas'));
+for (let f = 0; f < 1200 && !s.won && s.deaths === 0; f++) {
+  const near = s.hazards.some((h) => h.block && h.y < 400); // roca cayendo: espera
+  step(s, I({ right: !near }), 1 / 60);
+}
+assert.ok(s.won && s.deaths === 0, 'frenando ante cada roca se pasa');
+
 // Gravedad invertida: subes hasta el techo y cruzas los pinchos
 s = makeState(lvl('Al revés'));
 run(s, R, 1.5);
@@ -79,15 +90,15 @@ run(s, R, 3);
 assert.ok(s.x > 450 || s.won || s.deaths > 0, 'agitar debería romper el muro');
 assert.equal(s.breaks, 1, 'el muro se rompe una sola vez');
 
-// Desconfía: el nivel gira; aparecen pinchos donde moriste
+// Desconfía: el nivel gira; tras morir, el reintento es idéntico (mismos pinchos)
 s = makeState(lvl('Desconfía'));
 run(s, R, 2.2);
 assert.equal(s.rot, 180, 'el nivel debería girar');
-s.lastDeathX = 200;
-s.fired[0] = false;
-s.x = 60;
-run(s, I(), 0.1);
-assert.ok(s.hazards.some((h) => h.x === 195), 'pinchos donde moriste');
+const fresh = JSON.stringify(makeState(lvl('Desconfía')).hazards);
+s.x = 560; run(s, I(), 1); // muere en los pinchos fijos
+assert.ok(s.deaths >= 1);
+run(s, R, 0.5);
+assert.equal(JSON.stringify(s.hazards), fresh, 'morir no debería cambiar los pinchos');
 
 // Llegar a la puerta termina el nivel (no salta al siguiente)
 s = makeState(lvl('Al revés'));
