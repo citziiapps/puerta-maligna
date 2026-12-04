@@ -24,17 +24,20 @@ type Hud = { deaths: number; invert: boolean; swap: boolean; tilt: boolean; won:
 // Contadores de eventos que vigilamos: [saltos, aterrizajes, muriendo, trampas, notificaciones, roturas, giros de gravedad, ganado]
 type Events = readonly [number, number, boolean, number, number, number, number, boolean];
 
-type Props = { level: number; onExit: () => void; onComplete: (r: { deaths: number; time: number }) => void };
+type Run = { deaths: number; time: number };
+// carry: muertes y tiempo de intentos anteriores sin terminar (salir al mapa no los borra)
+// onAttempt: avisa de cada muerte y al salir, para guardar el intento en curso
+type Props = { level: number; carry?: Run; onExit: () => void; onAttempt: (r: Run) => void; onComplete: (r: Run) => void };
 
-export default function Game({ level, onExit, onComplete }: Props) {
+export default function Game({ level, carry, onExit, onAttempt, onComplete }: Props) {
   const { width, height } = useWindowDimensions();
   const k = Math.min(width / W, height / H);
-  const state = useSharedValue(makeState(level));
+  const state = useSharedValue({ ...makeState(level), deaths: carry?.deaths ?? 0, time: carry?.time ?? 0 });
   const input = useSharedValue<Input>({ left: false, right: false, jump: false, tilt: 0, shake: false });
   // Fuente de verdad del input en JS. Solo se ESCRIBE en el shared value, nunca se lee de vuelta:
   // leerlo desde JS puede dar un valor viejo y "resucitar" un botón ya soltado.
   const inputRef = useRef<Input>({ left: false, right: false, jump: false, tilt: 0, shake: false });
-  const [hud, setHud] = useState<Hud>({ deaths: 0, invert: false, swap: false, tilt: false, won: false, time: 0 });
+  const [hud, setHud] = useState<Hud>({ deaths: carry?.deaths ?? 0, invert: false, swap: false, tilt: false, won: false, time: 0 });
   const [pressed, setPressed] = useState({ left: false, right: false, jump: false });
   const [taunt, setTaunt] = useState('');
   const [banner, setBanner] = useState('');
@@ -100,6 +103,17 @@ export default function Game({ level, onExit, onComplete }: Props) {
     reported.current = true;
     onComplete({ deaths: hud.deaths, time: hud.time });
   }, [hud, onComplete]);
+
+  // Cada muerte se guarda al momento: cerrar la app tampoco borra el intento
+  useEffect(() => {
+    if (hud.deaths > (carry?.deaths ?? 0)) onAttempt({ deaths: hud.deaths, time: state.value.time });
+  }, [hud.deaths]); // eslint-disable-line react-hooks/exhaustive-deps
+  const exit = () => {
+    const s = state.value;
+    // muriendo (pausa antes del reinicio) también cuenta: si no, salir ahí la borraría
+    if (!s.won) onAttempt({ deaths: s.deaths + (s.deadT > 0 ? 1 : 0), time: s.time });
+    onExit();
+  };
 
   // Sensores: inclinar mueve (en la trampa "tilt"), agitar rompe muros.
   // Solo se encienden en los niveles que los usan (ahorra batería).
@@ -169,7 +183,7 @@ export default function Game({ level, onExit, onComplete }: Props) {
       </Canvas>
 
       <View style={[styles.hud, { top: ins.top + 10, left: ins.left + PAD, right: ins.right + PAD }]}>
-        <Pressable style={styles.pill} onPress={() => { play('click'); onExit(); }} hitSlop={10}>
+        <Pressable style={styles.pill} onPress={() => { play('click'); exit(); }} hitSlop={10}>
           <Text style={styles.pillText}>←</Text>
         </Pressable>
         <View style={styles.pill}><Text style={styles.pillText}>{level + 1}. {L.name}</Text></View>
@@ -177,7 +191,7 @@ export default function Game({ level, onExit, onComplete }: Props) {
         {hud.invert && <View style={[styles.pill, styles.alert]}><Text style={styles.pillText}>⇄ invertido</Text></View>}
         {hud.tilt && <View style={[styles.pill, styles.alert]}><Text style={styles.pillText}>📱 inclina</Text></View>}
         <View style={[styles.pill, styles.fixed, { width: 76 }]}><Text style={styles.pillText}>💀 {hud.deaths}</Text></View>
-        <Timer stopped={hud.won} />
+        <Timer stopped={hud.won} from={carry?.time ?? 0} />
       </View>
 
       {/* La notificación falsa imita a una de iOS a propósito: por eso no es pixel art */}
@@ -216,8 +230,8 @@ export default function Game({ level, onExit, onComplete }: Props) {
 }
 
 // Componente aparte para que el reloj no re-renderice todo el juego
-function Timer({ stopped }: { stopped: boolean }) {
-  const [start] = useState(Date.now);
+function Timer({ stopped, from }: { stopped: boolean; from: number }) {
+  const [start] = useState(() => Date.now() - from * 1000);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (stopped) return;

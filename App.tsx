@@ -19,6 +19,7 @@ type Screen = { name: 'home' } | { name: 'map' } | { name: 'ranking' } | { name:
 // Progreso por nombre de nivel: insertar niveles nuevos no descoloca lo ya superado
 type Progress = Record<string, { deaths: number; time: number }>;
 const PROGRESS_KEY = 'progress.v2';
+const PENDING_KEY = 'pending.v1'; // intentos empezados y sin terminar: salir al mapa no reinicia las muertes
 const PAGE = 7; // niveles por página del mapa
 const firstPending = (progress: Progress) => LEVELS.findIndex((L) => !progress[L.name]); // -1 = todos
 
@@ -41,6 +42,7 @@ function startScreen(): Screen {
 function Root() {
   const [screen, setScreen] = useState<Screen>(startScreen);
   const [progress, setProgress] = useState<Progress>({});
+  const [pending, setPending] = useState<Progress>({});
   const [page, setPage] = useState(0);
   const [muted, setMuted] = useState(false);
   const [fontsLoaded, fontError] = useFonts({ PixelifySans_500Medium, PixelifySans_700Bold });
@@ -50,7 +52,8 @@ function Root() {
   }, [fontsLoaded, fontError]);
 
   useEffect(() => {
-    AsyncStorage.multiGet([PROGRESS_KEY, 'muted', 'progress']).then(([[, p], [, m], [, old]]) => {
+    AsyncStorage.multiGet([PROGRESS_KEY, 'muted', 'progress', PENDING_KEY]).then(([[, p], [, m], [, old], [, pend]]) => {
+      if (pend) setPending(JSON.parse(pend));
       // ponytail: migra el progreso antiguo (por número, 9 niveles originales); borrar cuando ya no haga falta
       const OLD = ['Confía en el suelo', 'Puerta tímida', 'Espejo', 'Mira arriba', 'Al revés', 'Mando loco', 'Cinta', 'Muro', 'Desconfía'];
       if (!p && old) p = JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(old)).map(([i, r]) => [OLD[Number(i)], r])));
@@ -84,7 +87,17 @@ function Root() {
     play('click');
   };
 
+  const savePending = useCallback((level: number, r: { deaths: number; time: number } | null) => {
+    setPending((prev) => {
+      const { [LEVELS[level].name]: _, ...rest } = prev;
+      const next = r ? { ...rest, [LEVELS[level].name]: r } : rest;
+      AsyncStorage.setItem(PENDING_KEY, JSON.stringify(next));
+      return next;
+    });
+  }, []);
+
   const onComplete = useCallback((level: number, r: { deaths: number; time: number }) => {
+    savePending(level, null); // intento terminado: el próximo empieza de cero
     setProgress((prev) => {
       const name = LEVELS[level].name;
       const old = prev[name];
@@ -95,7 +108,7 @@ function Root() {
       if (better) submitScores(next);
       return next;
     });
-  }, []);
+  }, [savePending]);
 
   const mapPoints = useMapPoints();
   const justWon = useRef(false); // al salir tras superar el nivel, el mapa abre en la vista del siguiente
@@ -113,6 +126,8 @@ function Root() {
         <Game
           key={screen.level}
           level={screen.level}
+          carry={pending[LEVELS[screen.level].name]}
+          onAttempt={(r) => savePending(screen.level, r)}
           onExit={() => {
             const next = justWon.current ? Math.min(screen.level + 1, LEVELS.length - 1) : screen.level;
             justWon.current = false;
