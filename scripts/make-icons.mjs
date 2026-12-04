@@ -87,8 +87,8 @@ const out = new URL('../assets/', import.meta.url).pathname;
 const icon = canvas(20);
 fill(icon, BG);
 door(icon, 4, 3);
-png(out + 'icon.png', icon, 1020, { opaque: true });
-png(out + 'favicon.png', icon, 60, { opaque: true });
+png(out + 'icon.png', icon, 1024, { opaque: true });
+png(out + 'favicon.png', icon, 64, { opaque: true });
 
 // Android adaptativo: fondo liso + puerta dentro de la zona segura del 66 %
 const bg = canvas(1);
